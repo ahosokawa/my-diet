@@ -434,9 +434,30 @@ it("keeps sparse historical slots editable and counts only confirmed intake", as
   expect((await getDayPlan(date, { openIndex: 3 }))?.mealTargets[1]).toBeTruthy();
   expect((await previousMeal(date, 3))?.date).toBe("2026-01-11");
   await saveSnack({ date, items: meal.items, time: "12:00", fiberG: 0, kcal: 100, proteinG: 25, fatG: 0, carbG: 0 });
-  await setDayComplete(date, true);
+  await setDayComplete(date, true, false);
   await saveProfile(baseProfile);
   expect(await intakeContext(date)).toEqual({ days: 11, count: 1, average: 500 });
-  await setDayComplete(date, false);
+  await setDayComplete(date, false, false);
   expect((await intakeContext(date)).average).toBeNull();
+});
+
+it("requires every scheduled index, includes snacks, and reopens after removing a meal", async () => {
+  const date = "2026-01-12";
+  await saveProfile(baseProfile);
+  await saveWholeSchedule([{ weekday: 1, mealTimes: ["08:00", "12:00"] }]);
+  const meal = { date, items: [{ foodId: 1, grams: 100 }],
+    kcal: 400, proteinG: 100, fatG: 0, carbG: 0, fiberG: 0 };
+  await saveSnack({ ...meal, time: "10:00" });
+  await logMeal({ ...meal, index: 0 });
+  await logMeal({ ...meal, index: 3 });
+  expect((await intakeContext(date)).count).toBe(0);
+  await logMeal({ ...meal, index: 1 });
+  expect((await intakeContext(date)).average).toBe(1600);
+  await setDayComplete(date, false, true);
+  await saveProfile(baseProfile);
+  expect((await intakeContext(date)).count).toBe(0);
+  await setDayComplete(date, true, true);
+  expect((await intakeContext(date)).count).toBe(1);
+  await deleteMealLog(date, 1);
+  expect((await intakeContext(date)).count).toBe(0);
 });

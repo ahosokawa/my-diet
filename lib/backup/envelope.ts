@@ -90,10 +90,11 @@ export function parseEnvelope(json: string): ParseResult {
     }
   }
   for (const profile of env.tables.profile) {
-    const dates = profile?.completeDates;
-    if (dates !== undefined && (!Array.isArray(dates) ||
-        dates.some(d => typeof d !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(d)))) {
-      return { ok: false, reason: "Malformed diary completion dates" };
+    for (const dates of [profile?.completeDates, profile?.incompleteDates]) {
+      if (dates !== undefined && (!Array.isArray(dates) ||
+          dates.some(d => typeof d !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(d)))) {
+        return { ok: false, reason: "Malformed diary completion dates" };
+      }
     }
   }
   for (const log of env.tables.mealLogs) {

@@ -1,5 +1,6 @@
 "use client";
 
+import { dayCompletion } from "@/lib/plan/completion";
 import { setDayComplete } from "@/lib/db/repos";
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -83,6 +84,7 @@ function TodayView() {
   const search = useSearchParams();
   const dateParam = search.get("d");
   const date = useMemo(() => dateParam ?? todayStr(), [dateParam]);
+  const [automatic, setAutomatic] = useState(false);
   const [complete, setComplete] = useState<string | null>(null);
   const isToday = date === todayStr();
 
@@ -117,7 +119,9 @@ function TodayView() {
         target: plan.mealTargets[i],
         logged: plan.logs.find((l) => l.index === s.index && l.items.length > 0),
       }));
-      setComplete(plan.profile?.completeDates?.includes(date) ? date : null);
+      const status = dayCompletion(date, plan.day, plan.logs, plan.profile);
+      setAutomatic(status.automatic);
+      setComplete(status.complete ? date : null);
       setMeals(cards);
       setSnacks(plan.snacks);
       setOver(plan.over);
@@ -264,13 +268,13 @@ function TodayView() {
                       <input type="checkbox" checked={complete === date} onChange={async e => {
                         const checked = e.target.checked;
                         try {
-                          await setDayComplete(date, checked);
+                          await setDayComplete(date, checked, automatic);
                           setComplete(checked ? date : null);
                         } catch {
                           alert("Couldn’t update this day. Try again.");
                         }
                       }} />
-                      Day complete · include in weekly average
+                      Day complete · {automatic && complete === date ? "all meals logged" : "include in weekly average"}
                     </label>
                   )}
                   <MacroRow target={totalTarget} current={totalActual} fiberG={totalActual.fiberG} />

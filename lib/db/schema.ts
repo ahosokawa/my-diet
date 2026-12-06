@@ -10,6 +10,7 @@ export type { Goal };
 
 export type Profile = {
   completeDates?: string[];
+  incompleteDates?: string[];
   id: "me";
   sex: Sex;
   age: number;

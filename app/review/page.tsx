@@ -224,7 +224,7 @@ export default function ReviewPage() {
       <h2 className="font-semibold">Intake over the last 7 days</h2>
       <p>{context.days} days since targets changed · {context.count} of 7 days complete</p>
       {context.average !== null && <p>Complete-day average · {context.average} kcal</p>}
-      <p className="text-fg-2">Mark finished days complete in the diary. Recommendations use weight trends.</p>
+      <p className="text-fg-2">Logging every scheduled meal completes the day. You can change this in the diary. Recommendations use weight trends.</p>
       {(context.days < 7 || context.count < 4) && (
         <p>Consider waiting another week. {context.days < 7
           ? "These targets have been active for less than a week."

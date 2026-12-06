@@ -1,4 +1,5 @@
 import { db, type Combo, type Food, type MealLog, type NotifPrefs, type Profile, type ScheduleDay, type Snack, type Targets, type WeightEntry } from "./schema";
+import { dayCompletion } from "@/lib/plan/completion";
 import seedFoods from "./seed-foods.json";
 import { parseYmd, shiftDate, todayStr } from "@/lib/date";
 import { defaultMealTimes } from "@/lib/schedule/week";
@@ -32,6 +33,7 @@ export async function saveProfile(p: Omit<Profile, "id" | "createdAt"> & { creat
     const existing = await db.profile.get("me");
     await db.profile.put({
       ...p,
+      incompleteDates: existing?.incompleteDates ?? p.incompleteDates,
       completeDates: existing?.completeDates ?? p.completeDates,
       id: "me",
       createdAt: p.createdAt ?? Date.now(),
@@ -295,8 +297,9 @@ export async function previousMeal(date: string, index: number) {
 }
 
 export async function intakeContext(date: string) {
-  const [profile, history] = await Promise.all([
+  const [profile, history, schedule] = await Promise.all([
     getProfile(), db.targets.where("dateEffective").belowOrEqual(date).reverse().toArray(),
+    getSchedule(),
   ]);
   // Saving the same targets again does not restart the observation period.
   const current = history[0];
@@ -307,11 +310,10 @@ export async function intakeContext(date: string) {
     since = row.dateEffective;
   }
   const days = Math.round((Date.parse(date) - Date.parse(since)) / 86400000);
-  const complete = new Set(profile?.completeDates);
-  const dates = Array.from({ length: 7 }, (_, i) => shiftDate(date, -i))
-    .filter(d => complete.has(d));
+  const dates = Array.from({ length: 7 }, (_, i) => shiftDate(date, -i));
   const totals = await Promise.all(dates.map(async d => {
     const [meals, snacks] = await Promise.all([getMealLogsForDate(d), getSnacksForDate(d)]);
+    if (!dayCompletion(d, schedule[parseYmd(d).getDay()], meals, profile).complete) return null;
     const entries = [...meals, ...snacks].filter(e => e.items.length);
     return entries.length ? entries.reduce((sum, e) => sum + e.kcal, 0) : null;
   }));
@@ -322,12 +324,16 @@ export async function intakeContext(date: string) {
   };
 }
 
-export async function setDayComplete(date: string, complete: boolean) {
+export async function setDayComplete(date: string, complete: boolean, automatic: boolean) {
   await db.profile.where("id").equals("me").modify(p => {
     const dates = new Set(p.completeDates);
-    if (complete) dates.add(date);
-    else dates.delete(date);
+    const excluded = new Set(p.incompleteDates);
+    dates.delete(date);
+    excluded.delete(date);
+    // Matching the default clears the override so later edits count again.
+    if (complete !== automatic) (complete ? dates : excluded).add(date);
     p.completeDates = Array.from(dates);
+    p.incompleteDates = Array.from(excluded);
   });
 }
 

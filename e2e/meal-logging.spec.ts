@@ -44,6 +44,20 @@ test.describe("Meal logging", () => {
     await expect(page.getByText("Daily totals")).toBeVisible();
   });
 
+  test("logging every meal completes the day and includes it in review", async ({ page }) => {
+    test.setTimeout(60000);
+    const complete = page.getByLabel(/Day complete/);
+    for (const index of [0, 1, 2]) {
+      await page.locator(`[data-meal-card="${index}"]`).click();
+      await addFoodFromPicker(page, "avocado", /^Avocado/);
+      await page.getByRole("button", { name: "Done" }).click();
+      await expect(complete).toBeVisible();
+      await expect(complete).toBeChecked({ checked: index === 2 });
+    }
+    await page.goto("/review/");
+    await expect(page.getByText(/1 of 7 days complete/)).toBeVisible();
+  });
+
   test("failed writes keep the editor open and Retry saves the draft", async ({ page }) => {
     await page.getByRole("link", { name: /Meal 1/ }).click();
     const restore = await page.evaluateHandle(() => {
