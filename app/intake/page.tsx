@@ -1,5 +1,7 @@
 "use client";
 
+import { targetProblem } from "@/lib/nutrition/macros";
+
 import { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
@@ -172,7 +174,7 @@ export default function IntakePage() {
     if (step === 4) return true;
     if (step === 5) return true;
     if (step === 6) return true;
-    if (step === 7) return finalKcal > 0;
+    if (step === 7) return !!finalMacros && !targetProblem(finalMacros);
     return true;
   })();
 
@@ -199,7 +201,7 @@ export default function IntakePage() {
 
   async function finish() {
     if (
-      !finalMacros ||
+      !finalMacros || targetProblem(finalMacros) ||
       typeof d.age !== "number" ||
       typeof d.heightFt !== "number" ||
       typeof d.heightIn !== "number" ||
@@ -555,6 +557,9 @@ export default function IntakePage() {
               </>
             )}
 
+            {step === 7 && finalMacros && targetProblem(finalMacros) && (
+              <p role="alert" className="card mb-3 text-sm">{targetProblem(finalMacros)}</p>
+            )}
             {step === 7 && computedKcal !== null && typeof d.weightLb === "number" && (
               <>
                 <p className="mb-4 text-sm text-fg-2">

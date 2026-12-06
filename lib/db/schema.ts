@@ -9,6 +9,7 @@ import { builtinFiberPer100, mealLogFiberG } from "./defaults";
 export type { Goal };
 
 export type Profile = {
+  completeDates?: string[];
   id: "me";
   sex: Sex;
   age: number;
@@ -84,6 +85,7 @@ export type ScheduleDay = {
 export type MealLogItem = { foodId: number; grams: number; locked?: 0 | 1 };
 
 export type MealLog = {
+  time?: string;
   id?: number;
   date: string;
   index: number;

@@ -9,7 +9,9 @@ async function addFoodFromPicker(page: Page, query: string, nameRegex: RegExp) {
   await page.getByRole("button", { name: /Add food/ }).click();
   const picker = page.getByRole("dialog", { name: "Add food" });
   await picker.getByPlaceholder("Search foods…").fill(query);
-  await picker.getByRole("button", { name: nameRegex }).first().click();
+  const choice = picker.getByRole("button", { name: nameRegex }).first();
+  await choice.click();
+  await expect(choice).toHaveAttribute("aria-pressed", "true");
   // Close via Escape: on Playwright's Pixel 7 viewport the large-detent Sheet
   // sometimes renders its footer just below viewport, making Done unclickable.
   await page.keyboard.press("Escape");
@@ -42,7 +44,30 @@ test.describe("Meal logging", () => {
     await expect(page.getByText("Daily totals")).toBeVisible();
   });
 
-  test("adding a food auto-balances and auto-logs; daily totals reflect it", async ({ page }) => {
+  test("failed writes keep the editor open and Retry saves the draft", async ({ page }) => {
+    await page.getByRole("link", { name: /Meal 1/ }).click();
+    const restore = await page.evaluateHandle(() => {
+      const original = IDBObjectStore.prototype.add;
+      IDBObjectStore.prototype.add = function (...args) {
+        if (this.name === "mealLogs") throw new DOMException("Full", "QuotaExceededError");
+        return original.apply(this, args);
+      };
+      return () => { IDBObjectStore.prototype.add = original; };
+    });
+    await addFoodFromPicker(page, "avocado", /^Avocado/);
+    await page.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+    await restore.evaluate(fn => fn());
+    await page.getByRole("button", { name: "Retry" }).click();
+    await waitSaved(page);
+    await page.getByRole("button", { name: "Done" }).click();
+    await page.getByLabel(/Day complete/).click();
+    await expect(page.getByLabel(/Day complete/)).toBeChecked();
+    await page.goto("/review/");
+    await expect(page.getByText(/1 of 7 days complete/)).toBeVisible();
+  });
+
+  test("adding a food auto-logs; daily totals reflect it", async ({ page }) => {
     await page.getByRole("link", { name: /Meal 1/ }).click();
     await expect(page).toHaveURL(/\/meals/);
 
@@ -254,16 +279,17 @@ test.describe("Meal logging", () => {
     expect(foods.every((f) => f.archived === 1)).toBe(true);
   });
 
-  test("auto-balance lands unlocked portions within ~5g of target", async ({ page }) => {
+  test("explicit balance lands unlocked portions within ~5g of target", async ({ page }) => {
     await page.getByRole("link", { name: /Meal 1/ }).click();
 
-    // Pick three foods that span the three macros — no Balance tap needed,
-    // every add re-solves the meal.
+    // Pick three foods that span the three macros.
     await addFoodFromPicker(page, "chicken breast cooked", /^Chicken breast \(cooked\)/);
     await addFoodFromPicker(page, "white rice", /^White rice \(cooked\)/);
     await addFoodFromPicker(page, "avocado", /^Avocado/);
 
-    // "saved" implies the final auto-balance render has committed — the
+    await page.getByRole("button", { name: "Balance to target" }).click();
+    await page.getByRole("button", { name: "Apply portions" }).click();
+    // "saved" implies the final balance render has committed — the
     // macro attributes below are read one-shot, without retry.
     await waitSaved(page);
 
@@ -277,7 +303,7 @@ test.describe("Meal logging", () => {
     }
   });
 
-  test("editing grams auto-locks the food and rebalances the rest", async ({ page }) => {
+  test("editing grams auto-locks the food and preserves other portions", async ({ page }) => {
     await page.getByRole("link", { name: /Meal 1/ }).click();
 
     await addFoodFromPicker(page, "chicken breast cooked", /^Chicken breast \(cooked\)/);
@@ -290,8 +316,7 @@ test.describe("Meal logging", () => {
     await chickenGrams.fill("150");
     await chickenGrams.press("Enter");
 
-    // The edit auto-locks the food; the debounced rebalance of the other
-    // foods must not touch it.
+    // Editing locks this portion and leaves the others unchanged.
     await expect(chickenRow.getByRole("button", { name: "Locked" })).toBeVisible();
     await expect(chickenGrams).toHaveValue("150");
 
@@ -306,10 +331,15 @@ test.describe("Meal logging", () => {
       .toBe(1);
     await expect(chickenGrams).toHaveValue("150");
 
+    const meal = (await readTable(page, "mealLogs")).find(l => l.date === TODAY && l.index === 0);
+    expect(meal?.items.slice(1).every(it => it.grams === 100)).toBe(true);
     // Unlock and Balance: the solver is free to move chicken again.
     await chickenRow.getByRole("button", { name: "Locked" }).click();
-    await page.getByRole("button", { name: "Balance" }).click();
+    await page.getByRole("button", { name: "Balance to target" }).click();
+    await page.getByRole("button", { name: "Apply portions" }).click();
     await expect(chickenGrams).not.toHaveValue("150");
+    await page.getByRole("button", { name: "Undo balance" }).click();
+    await expect(chickenGrams).toHaveValue("150");
   });
 
   test("re-opening a logged meal restores it and live-syncs changes", async ({ page }) => {

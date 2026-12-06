@@ -7,13 +7,14 @@ import { ChevronLeft } from "./Icon";
 
 type Props = {
   title: string;
+  onBack?: () => void;
   back?: string;
   backLabel?: string;
   right?: ReactNode;
   scrollRef?: React.RefObject<HTMLElement | null>;
 };
 
-export function LargeTitle({ title, back, backLabel = "Back", right, scrollRef }: Props) {
+export function LargeTitle({ title, back, onBack, backLabel = "Back", right, scrollRef }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const fallbackRef = useRef<HTMLDivElement>(null);
 
@@ -40,6 +41,7 @@ export function LargeTitle({ title, back, backLabel = "Back", right, scrollRef }
           {back ? (
             <Link
               href={back}
+              onClick={onBack && ((e) => { e.preventDefault(); onBack(); })}
               aria-label={backLabel}
               className="-ml-1 inline-flex h-11 items-center gap-0.5 rounded-full px-2 text-brand-600 active:bg-surface-3"
             >

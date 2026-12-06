@@ -12,6 +12,7 @@ import { Lock, LockOpen, X, Plus, Sparkles, Star, Search, Trash2, Copy, Check, P
 import { haptic } from "@/lib/ui/haptics";
 import { createSaveQueue, type SaveQueue, type SyncState } from "@/lib/ui/save-queue";
 import {
+  previousMeal,
   deleteMealLog,
   deleteSnack,
   getSnack,
@@ -40,7 +41,7 @@ type Totals = { kcal: number; proteinG: number; fatG: number; carbG: number; fib
 // Snack snapshots carry `draft` instead of an id until the first save creates
 // the row; later snapshots for the same draft resolve to that id.
 type MealSnapshot =
-  | { kind: "put"; date: string; index: number; items: MealLogItem[]; totals: Totals }
+  | { kind: "put"; time?: string; date: string; index: number; items: MealLogItem[]; totals: Totals }
   | { kind: "delete"; date: string; index: number }
   | {
       kind: "snackPut";
@@ -90,7 +91,7 @@ function MealDetail() {
       async (snap) => {
         if (snap.kind === "delete") await deleteMealLog(snap.date, snap.index);
         else if (snap.kind === "put")
-          await logMeal({ date: snap.date, index: snap.index, items: snap.items, ...snap.totals });
+          await logMeal({ date: snap.date, index: snap.index, time: snap.time, items: snap.items, ...snap.totals });
         else {
           const created = createdSnacks.current;
           const id = snap.id ?? created.get(snap.draft) ?? null;
@@ -116,7 +117,10 @@ function MealDetail() {
   // Set to the current `pageKey` on the first autosave-effect run
   // after hydration, so rehydrated state isn't immediately re-written.
   const hydratedFor = useRef<string | null>(null);
-  const rebalanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mealTime = useRef<string | undefined>(undefined);
+  const [previous, setPrevious] = useState<Awaited<ReturnType<typeof previousMeal>>>();
+  const [preview, setPreview] = useState<Selection[] | null>(null);
+  const [undo, setUndo] = useState<{ before: Selection[]; after: Selection[] }>();
 
   async function reload() {
     const [foods, cs] = await Promise.all([listFoods(), listCombos()]);
@@ -127,6 +131,8 @@ function MealDetail() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setPreview(null);
+    setUndo(undefined);
     setSyncState(null);
     // A pending write may still target the previous meal — land it first.
     void queue.flush();
@@ -180,9 +186,13 @@ function MealDetail() {
         setLoading(false);
         return;
       }
-      setTarget(plan.mealTargets[mealIndex] ?? null);
+      const last = await previousMeal(date, mealIndex);
+      if (cancelled) return;
+      setPrevious(last);
+      setTarget(plan.mealTargets[plan.slots.findIndex(s => s.index === mealIndex)] ?? null);
 
       const log = plan.logs.find((l) => l.index === mealIndex);
+      mealTime.current = log?.time ?? plan.day.mealTimes[mealIndex];
       if (log && log.items.length > 0) {
         const logged = await getFoodsByIds(log.items.map((it) => it.foodId));
         if (cancelled) return;
@@ -202,7 +212,6 @@ function MealDetail() {
     })();
     return () => {
       cancelled = true;
-      if (rebalanceTimer.current) clearTimeout(rebalanceTimer.current);
     };
   }, [date, mealIndex, isSnack, snackId, pageKey, queue]);
 
@@ -221,6 +230,13 @@ function MealDetail() {
       flush();
     };
   }, [queue]);
+
+  useEffect(() => {
+    if (syncState !== "error") return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [syncState]);
 
   const filteredFoods = useMemo(() => {
     const q = search.trim();
@@ -257,20 +273,20 @@ function MealDetail() {
     (food: Food) => {
       setSelected((prev) => {
         const exists = prev.some((s) => s.food.id === food.id);
-        if (exists) return balance(prev.filter((s) => s.food.id !== food.id));
-        return balance([...prev, { food, grams: 100, locked: false }]);
+        if (exists) return prev.filter((s) => s.food.id !== food.id);
+        return [...prev, { food, grams: 100, locked: false }];
       });
       haptic("light");
     },
-    [balance]
+    []
   );
 
   const removeFood = useCallback(
     (foodId: number) => {
-      setSelected((prev) => balance(prev.filter((s) => s.food.id !== foodId)));
+      setSelected((prev) => prev.filter((s) => s.food.id !== foodId));
       haptic("light");
     },
-    [balance]
+    []
   );
 
   const setGrams = useCallback(
@@ -284,16 +300,8 @@ function MealDetail() {
           s.food.id === foodId ? { ...s, grams, locked: !isSnack } : s
         )
       );
-      if (isSnack) return;
-      // The edited food is locked at its value synchronously; re-solving the
-      // other foods is debounced so stepper bursts don't make rows flicker.
-      if (rebalanceTimer.current) clearTimeout(rebalanceTimer.current);
-      rebalanceTimer.current = setTimeout(() => {
-        rebalanceTimer.current = null;
-        setSelected((prev) => balance(prev));
-      }, 350);
     },
-    [balance, selected, isSnack]
+    [selected, isSnack]
   );
 
   const toggleLock = useCallback((foodId: number) => {
@@ -333,7 +341,7 @@ function MealDetail() {
       const oldId = previousId ?? food.id;
       setSelected((prev) =>
         prev.some((s) => s.food.id === oldId)
-          ? balance(prev.map((s) => (s.food.id === oldId ? { ...s, food } : s)))
+          ? prev.map((s) => (s.food.id === oldId ? { ...s, food } : s))
           : prev
       );
     }
@@ -346,11 +354,11 @@ function MealDetail() {
   }
 
   function autoBalance() {
-    setSelected((prev) => balance(prev));
+    setPreview(balance(selected));
     haptic("medium");
   }
 
-  async function loadCombo(combo: Combo) {
+  async function loadCombo(combo: { items: MealLogItem[] }) {
     const ids = combo.items.map((it) => it.foodId);
     const foods = await getFoodsByIds(ids);
     const sel: Selection[] = combo.items
@@ -360,7 +368,11 @@ function MealDetail() {
         return { food: f, grams: it.grams, locked: it.locked === 1 };
       })
       .filter((s): s is Selection => s !== null);
-    setSelected(balance(sel));
+    if (sel.length !== combo.items.length) {
+      alert("A saved food is missing. Your meal was left unchanged.");
+      return;
+    }
+    setSelected(sel);
     setShowCombos(false);
     haptic("light");
   }
@@ -430,6 +442,7 @@ function MealDetail() {
     } else {
       queue.push({
         kind: "put",
+        time: mealTime.current,
         date,
         index: mealIndex,
         items: selected.map((s) => ({
@@ -443,7 +456,7 @@ function MealDetail() {
   }, [selected, loading, target, date, mealIndex, actual, queue, isSnack, snackMissing, pageKey, snackId, snackTime]);
 
   async function handleDone() {
-    await queue.flush();
+    if (!(await queue.flush())) return;
     haptic("success");
     router.push(backHref);
   }
@@ -501,7 +514,7 @@ function MealDetail() {
   return (
     <>
       <main className="relative flex-1 overflow-y-auto">
-        <Header title={title} back={backHref} />
+        <Header title={title} back={backHref} onBack={handleDone} />
 
         <div className="px-4 pb-40 pt-2">
           {isSnack ? (
@@ -546,6 +559,14 @@ function MealDetail() {
             )
           )}
 
+          {!isSnack && !selected.length && previous && (
+            <button className="btn-secondary mb-3 w-full" onClick={() => loadCombo(previous)}>
+              Repeat last meal · {previous.date}
+            </button>
+          )}
+          {undo?.after === selected && (
+            <button className="btn-secondary mb-3 w-full" onClick={() => setSelected(undo.before)}>Undo balance</button>
+          )}
           {selected.length > 0 && (
             <div className="card mb-4 space-y-4">
               <div className="flex items-center justify-between">
@@ -555,6 +576,7 @@ function MealDetail() {
                     <>
                       <button
                         className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-3 py-1.5 text-sm font-semibold text-brand-700 active:bg-brand-100 dark:bg-brand-900/30 dark:text-brand-300"
+                        aria-label="Balance to target"
                         onClick={autoBalance}
                       >
                         <Sparkles className="h-4 w-4" /> Balance
@@ -660,6 +682,12 @@ function MealDetail() {
             </button>
           )}
         </div>
+        {syncState === "error" && (
+          <div role="alert" className="mt-2 text-sm">
+            Changes couldn’t be saved. Keep this editor open.
+            <button className="btn-secondary ml-2" onClick={() => void queue.flush()}>Retry</button>
+          </div>
+        )}
         <button className="btn-primary mt-2 w-full" onClick={handleDone}>
           Done
         </button>
@@ -677,6 +705,18 @@ function MealDetail() {
         </div>
       </div>
 
+      <Sheet open={!!preview} onClose={() => setPreview(null)} title="Balance to target"
+        footer={<button className="btn-primary w-full" onClick={() => {
+          if (!preview) return;
+          setUndo({ before: selected, after: preview });
+          setSelected(preview);
+          setPreview(null);
+        }}>Apply portions</button>}>
+        <p className="text-sm text-fg-2">Locked portions stay fixed. Unlock a food to include it.</p>
+        {preview?.map((s, i) => (
+          <p key={s.food.id} className="py-2">{s.food.name} · {selected[i]?.grams} g → {s.grams} g</p>
+        ))}
+      </Sheet>
       <Sheet
         open={showPicker}
         onClose={() => {

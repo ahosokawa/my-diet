@@ -89,6 +89,19 @@ export function parseEnvelope(json: string): ParseResult {
       return { ok: false, reason: `Malformed table: ${key}` };
     }
   }
+  for (const profile of env.tables.profile) {
+    const dates = profile?.completeDates;
+    if (dates !== undefined && (!Array.isArray(dates) ||
+        dates.some(d => typeof d !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(d)))) {
+      return { ok: false, reason: "Malformed diary completion dates" };
+    }
+  }
+  for (const log of env.tables.mealLogs) {
+    if (log?.time !== undefined &&
+        (typeof log.time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(log.time))) {
+      return { ok: false, reason: "Malformed meal time" };
+    }
+  }
   return { ok: true, env: env as Envelope };
 }
 

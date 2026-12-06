@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "../schema";
 import {
   addCustomFood,
+  previousMeal, setDayComplete, intakeContext, saveWholeSchedule,
   addWeight,
   archiveFood,
   deleteMealLog,
@@ -413,4 +414,29 @@ describe("syncTargetsToWeight", () => {
       .first();
     expect(pending?.kcal).toBe(2000);
   });
+});
+
+it("keeps sparse historical slots editable and counts only confirmed intake", async () => {
+  const { getDayPlan } = await import("@/lib/plan/day-plan");
+  const date = "2026-01-12";
+  await saveProfile(baseProfile);
+  await saveTargets(makeTargets("2026-01-01", 2000));
+  await saveTargets(makeTargets(date, 2000));
+  await saveWholeSchedule([{ weekday: 1, mealTimes: ["08:00", "12:00", "16:00", "20:00"] }]);
+  const meal = { date, index: 3, items: [{ foodId: 1, grams: 100 }],
+    kcal: 400, proteinG: 100, fatG: 0, carbG: 0 };
+  await logMeal(meal);
+  await logMeal({ ...meal, date: "2026-01-11" });
+  await saveWholeSchedule([{ weekday: 1, mealTimes: ["09:00"] }]);
+  const plan = await getDayPlan(date);
+  expect(plan?.slots[1]).toMatchObject({ index: 3, time: "20:00" });
+  expect(plan?.mealTargets[0]?.proteinG).toBe(80);
+  expect((await getDayPlan(date, { openIndex: 3 }))?.mealTargets[1]).toBeTruthy();
+  expect((await previousMeal(date, 3))?.date).toBe("2026-01-11");
+  await saveSnack({ date, items: meal.items, time: "12:00", fiberG: 0, kcal: 100, proteinG: 25, fatG: 0, carbG: 0 });
+  await setDayComplete(date, true);
+  await saveProfile(baseProfile);
+  expect(await intakeContext(date)).toEqual({ days: 11, count: 1, average: 500 });
+  await setDayComplete(date, false);
+  expect((await intakeContext(date)).average).toBeNull();
 });

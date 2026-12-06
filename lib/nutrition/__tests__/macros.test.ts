@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { macrosFromKcal, kcalFromMacros, kcalForGoal } from "../macros";
+import { targetProblem, macrosFromKcal, kcalFromMacros, kcalForGoal } from "../macros";
 
 describe("macrosFromKcal", () => {
   it("pins protein and fat at defaults, fills carbs", () => {
@@ -53,4 +53,9 @@ describe("kcalForGoal", () => {
     const result = kcalForGoal({ tdee: 2500, weightLb: 180, goal: "bulk" });
     expect(result).toBe(2840);
   });
+});
+
+it("rejects impossible macros but allows zero carbs at the exact boundary", () => {
+  expect(targetProblem(macrosFromKcal({ weightLb: 200, kcal: 1500 }))).toContain("110");
+  expect(targetProblem(macrosFromKcal({ weightLb: 200, kcal: 1610 }))).toBe("");
 });

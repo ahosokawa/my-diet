@@ -40,8 +40,7 @@ export function planRemaining(params: {
     eaten.fatG += m.fatG;
     eaten.carbG += m.carbG;
   };
-  // Logs for slots the schedule no longer has are ignored, matching the
-  // daily totals on /today (which only shows scheduled meals).
+  // Day plans include logged slots removed from the current schedule.
   for (const s of slots) {
     const m = loggedByIndex.get(s.index);
     if (m && !isOpen(s.index)) add(m);

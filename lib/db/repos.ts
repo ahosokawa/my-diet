@@ -1,10 +1,10 @@
 import { db, type Combo, type Food, type MealLog, type NotifPrefs, type Profile, type ScheduleDay, type Snack, type Targets, type WeightEntry } from "./schema";
 import seedFoods from "./seed-foods.json";
-import { todayStr } from "@/lib/date";
+import { parseYmd, shiftDate, todayStr } from "@/lib/date";
 import { defaultMealTimes } from "@/lib/schedule/week";
 import { isReviewWindowOpen, wasReviewedThisWeek } from "@/lib/review/window";
 import { hasReviewData, splitWeights } from "@/lib/review/engine";
-import { macrosFromKcal } from "@/lib/nutrition/macros";
+import { targetProblem, macrosFromKcal } from "@/lib/nutrition/macros";
 import { effectiveWeightLb, maintenanceKcal, recentAvgWeight } from "@/lib/nutrition/maintenance";
 import { kcalForRate } from "@/lib/nutrition/rate";
 import { nutritionChanged, type CustomFoodInput } from "@/lib/foods/draft";
@@ -28,10 +28,14 @@ export async function getProfile(): Promise<Profile | undefined> {
 }
 
 export async function saveProfile(p: Omit<Profile, "id" | "createdAt"> & { createdAt?: number }): Promise<void> {
-  await db.profile.put({
-    ...p,
-    id: "me",
-    createdAt: p.createdAt ?? Date.now(),
+  await db.transaction("rw", db.profile, async () => {
+    const existing = await db.profile.get("me");
+    await db.profile.put({
+      ...p,
+      completeDates: existing?.completeDates ?? p.completeDates,
+      id: "me",
+      createdAt: p.createdAt ?? Date.now(),
+    });
   });
 }
 
@@ -84,6 +88,7 @@ export async function syncTargetsToWeight(date = todayStr()): Promise<boolean> {
     proteinPerLb: targets.proteinPerLb,
     fatPerLb: targets.fatPerLb,
   });
+  if (targetProblem(m)) return false;
   if (Math.abs(m.kcal - targets.kcal) < TARGET_DRIFT_KCAL) return false;
 
   await saveTargets({
@@ -278,8 +283,52 @@ export async function logMeal(entry: Omit<MealLog, "id" | "loggedAt">): Promise<
     await db.mealLogs.update(existing.id, { ...entry, loggedAt });
     return existing.id;
   }
-  const id = await db.mealLogs.add({ ...entry, loggedAt });
+  const day = (await getSchedule())[parseYmd(entry.date).getDay()];
+  const time = entry.time ?? day?.mealTimes[entry.index];
+  const id = await db.mealLogs.add({ ...entry, time, loggedAt });
   return id as number;
+}
+
+export async function previousMeal(date: string, index: number) {
+  return db.mealLogs.where("date").below(date).reverse()
+    .filter(l => l.index === index && l.items.length > 0).first();
+}
+
+export async function intakeContext(date: string) {
+  const [profile, history] = await Promise.all([
+    getProfile(), db.targets.where("dateEffective").belowOrEqual(date).reverse().toArray(),
+  ]);
+  // Saving the same targets again does not restart the observation period.
+  const current = history[0];
+  let since = date;
+  for (const row of history) {
+    if (row.kcal !== current.kcal || row.proteinG !== current.proteinG ||
+        row.fatG !== current.fatG || row.carbG !== current.carbG) break;
+    since = row.dateEffective;
+  }
+  const days = Math.round((Date.parse(date) - Date.parse(since)) / 86400000);
+  const complete = new Set(profile?.completeDates);
+  const dates = Array.from({ length: 7 }, (_, i) => shiftDate(date, -i))
+    .filter(d => complete.has(d));
+  const totals = await Promise.all(dates.map(async d => {
+    const [meals, snacks] = await Promise.all([getMealLogsForDate(d), getSnacksForDate(d)]);
+    const entries = [...meals, ...snacks].filter(e => e.items.length);
+    return entries.length ? entries.reduce((sum, e) => sum + e.kcal, 0) : null;
+  }));
+  const logged = totals.filter((n): n is number => n !== null);
+  return {
+    days, count: logged.length,
+    average: logged.length ? Math.round(logged.reduce((a, b) => a + b, 0) / logged.length) : null,
+  };
+}
+
+export async function setDayComplete(date: string, complete: boolean) {
+  await db.profile.where("id").equals("me").modify(p => {
+    const dates = new Set(p.completeDates);
+    if (complete) dates.add(date);
+    else dates.delete(date);
+    p.completeDates = Array.from(dates);
+  });
 }
 
 export async function getMealLogsForDate(date: string): Promise<MealLog[]> {

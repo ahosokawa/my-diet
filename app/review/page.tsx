@@ -1,5 +1,7 @@
 "use client";
 
+import { targetProblem } from "@/lib/nutrition/macros";
+
 import { useEffect, useMemo, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
@@ -13,6 +15,7 @@ import {
   getReviewState,
   listWeights,
   markReviewDone,
+  intakeContext,
   saveTargets,
   type ReviewState,
 } from "@/lib/db/repos";
@@ -137,6 +140,7 @@ export default function ReviewPage() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [weights, setWeights] = useState<WeightEntry[]>([]);
   const [reviewState, setReviewState] = useState<ReviewState | null>(null);
+  const [context, setContext] = useState<Awaited<ReturnType<typeof intakeContext>>>();
   const [loaded, setLoaded] = useState(false);
   const [overrideKcal, setOverrideKcal] = useState<number | "">("");
   const [showOverride, setShowOverride] = useState(false);
@@ -155,6 +159,7 @@ export default function ReviewPage() {
       setWeights(w);
       if (p) setProfile(p);
       setReviewState(rs);
+      setContext(await intakeContext(todayStr()));
       setLoaded(true);
     })();
   }, []);
@@ -186,8 +191,9 @@ export default function ReviewPage() {
 
   async function apply(kcal: number, source: Targets["source"]) {
     if (!targets) return;
-    setSaving(true);
     const t = targetsFromKcal(targets, kcal);
+    if (targetProblem(t)) return;
+    setSaving(true);
     // Targets are rate-anchored, so an accepted adjustment has to move the
     // anchor too — otherwise the next weight-driven recompute would undo it.
     // Re-derive the rate this new number implies at current maintenance.
@@ -213,11 +219,26 @@ export default function ReviewPage() {
     router.push("/today");
   }
 
+  const evidence = context && targets && (
+    <section className="card mx-4 mb-4 space-y-1 text-sm">
+      <h2 className="font-semibold">Intake over the last 7 days</h2>
+      <p>{context.days} days since targets changed · {context.count} of 7 days complete</p>
+      {context.average !== null && <p>Complete-day average · {context.average} kcal</p>}
+      <p className="text-fg-2">Mark finished days complete in the diary. Recommendations use weight trends.</p>
+      {(context.days < 7 || context.count < 4) && (
+        <p>Consider waiting another week. {context.days < 7
+          ? "These targets have been active for less than a week."
+          : "Fewer than four complete days may not reflect your usual intake."}</p>
+      )}
+    </section>
+  );
+
   if (!loaded) {
     return (
       <>
         <main className="flex-1 overflow-y-auto p-4">
           <Header title="Weekly check-in" />
+          {evidence}
           <p className="mt-12 text-center text-fg-3">Loading…</p>
         </main>
         <TabBar />
@@ -230,6 +251,7 @@ export default function ReviewPage() {
       <>
         <main className="flex-1 overflow-y-auto p-4">
           <Header title="Weekly check-in" />
+          {evidence}
           <p className="mt-12 text-center text-fg-3">Finish onboarding first.</p>
         </main>
         <TabBar />
@@ -243,6 +265,7 @@ export default function ReviewPage() {
       <>
         <main className="flex-1 overflow-y-auto p-4">
           <Header title="Weekly check-in" />
+          {evidence}
           <div className="card mt-4">
             <h2 className="mb-2 font-semibold">
               Come back in {days} day{days !== 1 ? "s" : ""}
@@ -264,6 +287,7 @@ export default function ReviewPage() {
       <>
         <main className="flex-1 overflow-y-auto p-4">
           <Header title="Weekly check-in" />
+          {evidence}
           <div className="card mt-4">
             <h2 className="mb-2 font-semibold">Next check-in {formatLongDate(nextFri)}</h2>
             <p className="text-sm text-fg-2">
@@ -293,6 +317,7 @@ export default function ReviewPage() {
       <>
         <main className="flex-1 overflow-y-auto p-4">
           <Header title="Weekly check-in" />
+          {evidence}
           <div className={`card mt-4 mb-4 ${meta.tint}`}>
             <div className="flex items-start gap-3">
               <span
@@ -358,6 +383,7 @@ export default function ReviewPage() {
       <>
         <main className="flex-1 overflow-y-auto p-4">
           <Header title="Weekly check-in" />
+          {evidence}
           <div className="card mt-4">
             <h2 className="mb-2 font-semibold">Not enough data yet</h2>
             <p className="text-sm text-fg-2">
@@ -380,6 +406,10 @@ export default function ReviewPage() {
     <>
       <main ref={scrollRef} className="flex-1 overflow-y-auto">
         <Header title="Weekly check-in" scrollRef={scrollRef} />
+        {evidence}
+        {targetProblem(suggestion.newTargets) && (
+          <p role="alert" className="card mx-4 mb-3">{targetProblem(suggestion.newTargets)} Use a custom target or edit macros in Settings.</p>
+        )}
 
         <div className="px-4 pb-4">
           <div className={`card mb-4 ${suggestionMeta.tint}`}>
@@ -492,7 +522,7 @@ export default function ReviewPage() {
             {suggestion.verdict !== "maintain" && (
               <button
                 className="btn-secondary flex-1"
-                disabled={saving}
+                disabled={saving || !!targetProblem(targets)}
                 onClick={() => apply(targets.kcal, "stay")}
               >
                 Stay
@@ -500,7 +530,7 @@ export default function ReviewPage() {
             )}
             <button
               className="btn-primary flex-1"
-              disabled={saving}
+              disabled={saving || !!targetProblem(suggestion.newTargets)}
               onClick={() => apply(suggestion.newTargets.kcal, "auto")}
             >
               {saving
@@ -538,7 +568,7 @@ export default function ReviewPage() {
               disabled={
                 saving ||
                 typeof overrideKcal !== "number" ||
-                overrideKcal <= 0
+                !!targetProblem(targetsFromKcal(targets, overrideKcal))
               }
               onClick={() =>
                 typeof overrideKcal === "number" && apply(overrideKcal, "override")
@@ -570,7 +600,7 @@ export default function ReviewPage() {
         {typeof overrideKcal === "number" && overrideKcal > 0 && (
           <div className="mt-3 rounded-xl bg-surface-3 p-3 text-sm text-fg-2 tabular-nums">
             Preview: <span className="font-semibold text-fg-1">{overrideKcal}</span> kcal ·{" "}
-            {targetsFromKcal(targets, overrideKcal).proteinG}P ·{" "}
+            {targetProblem(targetsFromKcal(targets, overrideKcal))} {targetsFromKcal(targets, overrideKcal).proteinG}P ·{" "}
             {targetsFromKcal(targets, overrideKcal).fatG}F ·{" "}
             {targetsFromKcal(targets, overrideKcal).carbG}C
           </div>

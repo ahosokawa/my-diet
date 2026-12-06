@@ -42,6 +42,15 @@ export function macrosFromKcal(params: {
   };
 }
 
+export function targetProblem(m: Pick<MacroTarget, "kcal" | "proteinG" | "fatG">): string {
+  const minimum = m.proteinG * KCAL.protein + m.fatG * KCAL.fat;
+  if (!Number.isFinite(minimum) || !Number.isFinite(m.kcal) || m.kcal <= 0)
+    return "Choose a positive calorie target.";
+  return minimum > m.kcal
+    ? `Protein and fat require ${minimum} kcal, ${minimum - m.kcal} above this target. Raise calories or lower protein or fat.`
+    : "";
+}
+
 export function kcalFromMacros(m: Omit<MacroTarget, "kcal">): number {
   return m.proteinG * KCAL.protein + m.fatG * KCAL.fat + m.carbG * KCAL.carb;
 }

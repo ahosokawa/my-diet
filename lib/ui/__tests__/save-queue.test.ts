@@ -119,3 +119,15 @@ describe("createSaveQueue", () => {
     expect(states).toEqual(["dirty", "saving", "dirty", "saving", "saved"]);
   });
 });
+
+it("retains failed writes for retry without another edit", async () => {
+  const write = vi.fn().mockRejectedValueOnce(new Error("quota")).mockResolvedValue(undefined);
+  const onState = vi.fn();
+  const queue = createSaveQueue(write, { onState });
+  queue.push(42);
+  expect(await queue.flush()).toBe(false);
+  expect(onState).toHaveBeenLastCalledWith("error");
+  expect(await queue.flush()).toBe(true);
+  expect(write.mock.calls).toEqual([[42], [42]]);
+  expect(onState).toHaveBeenLastCalledWith("saved");
+});

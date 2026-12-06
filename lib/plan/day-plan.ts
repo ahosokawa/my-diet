@@ -49,9 +49,15 @@ export async function getDayPlan(
   const pwIdx = postWorkoutMealIndex(day);
   const slots: MealSlot[] = day.mealTimes.map((time, i) => ({
     index: i,
-    time,
+    time: logs.find(l => l.index === i)?.time ?? time,
     postWorkout: i === pwIdx,
   }));
+  // Keep removed slots addressable by their original index, even across gaps.
+  for (const log of logs) {
+    if (log.items.length && log.index >= day.mealTimes.length) {
+      slots.push({ index: log.index, time: log.time ?? "", postWorkout: false });
+    }
+  }
   const carbBias = profile?.enablePostWorkoutCarbBias === false ? 0 : 0.5;
   const { mealTargets, over } = planRemaining({
     daily: { kcal: targets.kcal, proteinG: targets.proteinG, fatG: targets.fatG, carbG: targets.carbG },

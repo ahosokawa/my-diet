@@ -1,5 +1,7 @@
 "use client";
 
+import { targetProblem } from "@/lib/nutrition/macros";
+
 import { useEffect, useState, useRef } from "react";
 import { Header } from "@/components/Header";
 import { TabBar } from "@/components/TabBar";
@@ -168,6 +170,7 @@ export default function SettingsPage() {
 
   async function commitGoal() {
     if (!profile || !targets || !goalDraft) return;
+    if (goalProblem) return;
     setSavingGoal(true);
     const today = todayStr();
     const { rateLbPerWeek, proteinPerLb, fatPerLb } = goalDraft;
@@ -276,6 +279,10 @@ export default function SettingsPage() {
 
   const avgWeightLb = recentAvgWeight(weights, todayStr());
   const goalWeightLb = profile ? effectiveWeightLb(profile, weights, todayStr()) : 0;
+  const goalProblem = profile && goalDraft && targetProblem(macrosFromKcal({
+    ...goalDraft, weightLb: goalWeightLb,
+    kcal: kcalForRate(maintenanceKcal(profile, goalWeightLb), goalDraft.rateLbPerWeek),
+  }));
   const supported = perm !== "unsupported";
   const granted = perm === "granted";
   const isIOSLike = supported && !hasTrigger;
@@ -555,6 +562,7 @@ export default function SettingsPage() {
                     )}
                   </div>
 
+                  {goalProblem && <p role="alert">{goalProblem}</p>}
                   <p className="text-xs text-fg-3">
                     {avgWeightLb !== null
                       ? `Calories track your ${avgWeightLb.toFixed(1)} lb 7-day average and follow it as it changes.`
@@ -575,7 +583,7 @@ export default function SettingsPage() {
                       className="btn-primary flex-1"
                       aria-label="Save goal"
                       onClick={commitGoal}
-                      disabled={savingGoal}
+                      disabled={savingGoal || !!goalProblem}
                     >
                       {savingGoal ? "Saving…" : "Save"}
                     </button>

@@ -1,5 +1,7 @@
 "use client";
 
+import { setDayComplete } from "@/lib/db/repos";
+
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -81,6 +83,7 @@ function TodayView() {
   const search = useSearchParams();
   const dateParam = search.get("d");
   const date = useMemo(() => dateParam ?? todayStr(), [dateParam]);
+  const [complete, setComplete] = useState<string | null>(null);
   const isToday = date === todayStr();
 
   const scrollRef = useRef<HTMLElement>(null);
@@ -108,12 +111,13 @@ function TodayView() {
       setTargets(plan.targets);
 
       const cards: MealCard[] = plan.slots.map((s, i) => ({
-        index: i,
+        index: s.index,
         time: s.time,
         postWorkout: s.postWorkout,
         target: plan.mealTargets[i],
-        logged: plan.logs.find((l) => l.index === i && l.items.length > 0),
+        logged: plan.logs.find((l) => l.index === s.index && l.items.length > 0),
       }));
+      setComplete(plan.profile?.completeDates?.includes(date) ? date : null);
       setMeals(cards);
       setSnacks(plan.snacks);
       setOver(plan.over);
@@ -255,6 +259,20 @@ function TodayView() {
                       {loggedCount} / {meals.length} logged
                     </span>
                   </div>
+                  {date <= todayStr() && (eaten.length > 0 || complete === date) && (
+                    <label className="mb-3 flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={complete === date} onChange={async e => {
+                        const checked = e.target.checked;
+                        try {
+                          await setDayComplete(date, checked);
+                          setComplete(checked ? date : null);
+                        } catch {
+                          alert("Couldn’t update this day. Try again.");
+                        }
+                      }} />
+                      Day complete · include in weekly average
+                    </label>
+                  )}
                   <MacroRow target={totalTarget} current={totalActual} fiberG={totalActual.fiberG} />
                   {overNote && (
                     <p
@@ -303,7 +321,7 @@ function TodayView() {
                             )}
                           </div>
                           <div className="flex items-center gap-2">
-                            <span className="text-sm text-fg-3 tabular-nums">{m.time}</span>
+                            <span className="text-sm text-fg-3 tabular-nums">{m.time || "Time unknown"}</span>
                             {!!m.logged && (
                               <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-brand-500 text-white">
                                 <Check className="h-4 w-4" strokeWidth={3} />

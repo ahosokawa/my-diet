@@ -106,3 +106,12 @@ describe("checkVersion", () => {
     if (!v.ok) expect(v.reason).toMatch(/newer/);
   });
 });
+
+it("rejects invalid optional diary fields before restore", () => {
+  const parse = (tables: unknown) => parseEnvelope(JSON.stringify({
+    schemaVersion: SCHEMA_VERSION, exportedAt: 1000, tables,
+  })).ok;
+  expect(parse({ profile: [{ completeDates: {} }] })).toBe(false);
+  expect(parse({ mealLogs: [{ time: 1200 }] })).toBe(false);
+  expect(parse({ profile: [{ completeDates: ["2026-04-19"] }], mealLogs: [{ time: "12:00" }] })).toBe(true);
+});

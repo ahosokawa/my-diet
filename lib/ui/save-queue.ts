@@ -1,10 +1,10 @@
-export type SyncState = "dirty" | "saving" | "saved";
+export type SyncState = "dirty" | "saving" | "saved" | "error";
 
 export type SaveQueue<T> = {
   /** Record the latest value and (re)arm the debounce timer. */
   push(v: T): void;
   /** Save any pending value immediately; resolves after the write lands. */
-  flush(): Promise<void>;
+  flush(): Promise<boolean>;
 };
 
 /**
@@ -41,7 +41,12 @@ export function createSaveQueue<T>(
         // was captured — otherwise a stale save would mask pending work.
         if (pushSeq === seq) onState("saved");
       })
-      .catch(() => {});
+      .catch(() => {
+        if (pushSeq === seq) {
+          dirty = true;
+          onState("error");
+        }
+      });
     return chain;
   }
 
@@ -62,7 +67,8 @@ export function createSaveQueue<T>(
         clearTimeout(timer);
         timer = null;
       }
-      return runNow();
+      const pending = runNow();
+      return pending.then(() => !dirty && chain === pending);
     },
   };
 }
