@@ -1,3 +1,4 @@
+import { nutritionKeys, validEstimate } from "@/lib/nutrition/estimate";
 import type {
   Combo,
   Food,
@@ -95,6 +96,17 @@ export function parseEnvelope(json: string): ParseResult {
           dates.some(d => typeof d !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(d)))) {
         return { ok: false, reason: "Malformed diary completion dates" };
       }
+    }
+  }
+  for (const row of [...env.tables.mealLogs, ...env.tables.snacks]) {
+    if (row?.estimate !== undefined && (!validEstimate(row.estimate) ||
+        !Array.isArray(row.items) ||
+        !nutritionKeys.every(k => {
+          const contribution = row.estimate?.[k] ?? 0;
+          return Number.isFinite(row[k]) && (row.items.length
+            ? row[k] >= contribution : row[k] === contribution);
+        }))) {
+      return { ok: false, reason: "Malformed quick estimate" };
     }
   }
   for (const log of env.tables.mealLogs) {

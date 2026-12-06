@@ -1,3 +1,4 @@
+import { hasEntry } from "@/lib/nutrition/estimate";
 import {
   getMealLogsForDate,
   getProfile,
@@ -54,7 +55,7 @@ export async function getDayPlan(
   }));
   // Keep removed slots addressable by their original index, even across gaps.
   for (const log of logs) {
-    if (log.items.length && log.index >= day.mealTimes.length) {
+    if (hasEntry(log) && log.index >= day.mealTimes.length) {
       slots.push({ index: log.index, time: log.time ?? "", postWorkout: false });
     }
   }
@@ -62,10 +63,10 @@ export async function getDayPlan(
   const { mealTargets, over } = planRemaining({
     daily: { kcal: targets.kcal, proteinG: targets.proteinG, fatG: targets.fatG, carbG: targets.carbG },
     slots,
-    // An empty log row is never kept (removing the last food deletes it), but
+    // An empty log row is never kept (removing all foods and the estimate deletes it), but
     // don't let one count as "logged" if it slips through.
     loggedMeals: logs
-      .filter((l) => l.items.length > 0)
+      .filter(hasEntry)
       .map((l) => ({ index: l.index, macros: l })),
     snacks,
     postWorkoutCarbBias: carbBias,

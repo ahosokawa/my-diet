@@ -81,6 +81,13 @@ test.describe("Static export smoke", () => {
     await expect(page.getByRole("heading", { name: "Weekly check-in" }).first()).toBeVisible({
       timeout: 10_000,
     });
+    await page.goto("./today/");
+    await page.locator('[data-meal-card="1"]').click();
+    await page.getByRole("button", { name: /Quick estimate/ }).click();
+    await page.getByLabel("What did you eat?").fill("Dinner out");
+    await page.getByRole("button", { name: "Save as pending" }).click();
+    await expect(page).toHaveURL(/\/my-diet\/today\//);
+    await expect(page.locator('[data-meal-card="1"]')).toContainText("Dinner out");
     await context.setOffline(false);
   });
 });

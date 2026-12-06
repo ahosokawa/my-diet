@@ -1,3 +1,4 @@
+import type { QuickEstimate } from "@/lib/nutrition/estimate";
 import Dexie, { type Table } from "dexie";
 import type { ActivityLevel, Sex } from "../nutrition/mifflin";
 import type { Goal } from "../nutrition/macros";
@@ -91,6 +92,7 @@ export type MealLog = {
   date: string;
   index: number;
   items: MealLogItem[];
+  estimate?: QuickEstimate;
   kcal: number;
   proteinG: number;
   fatG: number;
@@ -107,6 +109,7 @@ export type Snack = {
   date: string;
   time: string; // "HH:mm"
   items: MealLogItem[];
+  estimate?: QuickEstimate;
   kcal: number;
   proteinG: number;
   fatG: number;
@@ -242,6 +245,9 @@ class MyDietDb extends Dexie {
     this.version(10).stores({
       snacks: "++id, date",
     });
+    // v11: optional embedded estimates. Absent means food-only, so no rows
+    // need rewriting. Versioning protects logs from older clients/backups.
+    this.version(11).stores({});
   }
 }
 

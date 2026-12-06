@@ -89,7 +89,7 @@ export function normalizeTables(tables: EnvelopeTables): EnvelopeTables {
     foods,
     mealLogs: tables.mealLogs.map((m) => withMealLogDefaults(m, foods)),
     // v10: snacks is a new table — parseEnvelope fills it as [] for older
-    // backups, and its rows have no later-added fields to default.
+    // backups. For v11 both log types default to an absent estimate.
     snacks: tables.snacks,
   };
 }

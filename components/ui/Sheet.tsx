@@ -155,7 +155,9 @@ export function Sheet({ open, onClose, title, children, footer, detent = "large"
             aria-label={title}
             tabIndex={-1}
             className={`relative flex ${DETENT_CLASS[detent]} max-h-[min(88dvh,calc(100%_-_env(safe-area-inset-top)))] flex-col rounded-t-3xl bg-surface-2 shadow-[0_-8px_32px_rgba(0,0,0,0.18)] outline-none`}
-            initial={{ y: "100%" }}
+            // Fade in with the frame at the final position. Touching a
+            // draggable panel mid-slide can freeze its footer off-screen.
+            initial={false}
             animate={{ y: 0 }}
             exit={{ y: "100%" }}
             transition={{ type: "spring", stiffness: 320, damping: 34 }}

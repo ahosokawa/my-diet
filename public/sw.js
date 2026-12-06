@@ -81,6 +81,14 @@ self.addEventListener("fetch", (event) => {
         }
         return fresh;
       } catch {
+        // Next can fall back to a document navigation without the slash
+        // when its route payload is offline. Mirror the static host's
+        // directory redirect and keep the meal/date query intact.
+        if (request.mode === "navigate" && !url.pathname.endsWith("/") &&
+            ROUTES.some(route => SCOPE + route === url.origin + url.pathname + "/")) {
+          url.pathname += "/";
+          return Response.redirect(url.href, 302);
+        }
         const cached = await caches.match(request, { ignoreSearch: request.mode === "navigate" });
         if (cached) return cached;
         if (request.mode === "navigate") {

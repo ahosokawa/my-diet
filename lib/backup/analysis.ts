@@ -1,3 +1,4 @@
+import { hasEntry, missing, nutritionKeys, type QuickEstimate } from "@/lib/nutrition/estimate";
 import type { MealLogItem, ScheduleDay, Targets } from "@/lib/db/schema";
 import { normalizeTables } from "@/lib/db/defaults";
 import { formatYmd, parseYmd, shiftDate } from "@/lib/date";
@@ -69,6 +70,7 @@ function formatTimestamp(ms: number): string {
 
 type Day = {
   date: string;
+  estimates: QuickEstimate[];
   meals: number;
   snacks: number;
   kcal: number;
@@ -97,14 +99,15 @@ export function buildAnalysisFiles(
   const day = (date: string): Day => {
     let d = days.get(date);
     if (!d) {
-      d = { date, meals: 0, snacks: 0, kcal: 0, proteinG: 0, carbG: 0, fatG: 0, fiberG: 0 };
+      d = { date, estimates: [], meals: 0, snacks: 0, kcal: 0, proteinG: 0, carbG: 0, fatG: 0, fiberG: 0 };
       days.set(date, d);
     }
     return d;
   };
   for (const m of t.mealLogs) {
-    if (!m.items.length) continue;
+    if (!hasEntry(m)) continue;
     const d = day(m.date);
+    if (m.estimate) d.estimates.push(m.estimate);
     d.meals += 1;
     d.kcal += m.kcal;
     d.proteinG += m.proteinG;
@@ -113,8 +116,9 @@ export function buildAnalysisFiles(
     d.fiberG += m.fiberG ?? 0;
   }
   for (const s of t.snacks) {
-    if (!s.items.length) continue;
+    if (!hasEntry(s)) continue;
     const d = day(s.date);
+    if (s.estimate) d.estimates.push(s.estimate);
     d.snacks += 1;
     d.kcal += s.kcal;
     d.proteinG += s.proteinG;
@@ -128,6 +132,9 @@ export function buildAnalysisFiles(
   const dayList = [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
   const logged = (d: Day) => d.meals + d.snacks > 0;
 
+  const hasEstimates = dayList.some(d => d.estimates.length);
+  const partial = (d: Day, k: (typeof nutritionKeys)[number] | "fiberG") =>
+    d.estimates.some(e => k === "fiberG" || missing(e, k));
   const dailyRows: Cell[][] = dayList.map((d) => {
     const dow = parseYmd(d.date).getDay();
     const tgt = targetForDate(t.targets, d.date);
@@ -150,6 +157,8 @@ export function buildAnalysisFiles(
       tgt?.fatG,
       d.weightLb,
       avg !== undefined ? r1(avg) : undefined,
+      ...(hasEstimates ? [d.estimates.length,
+        [...nutritionKeys, "fiberG" as const].filter(k => partial(d, k)).join(" ")] : []),
     ];
   });
 
@@ -161,7 +170,7 @@ export function buildAnalysisFiles(
   }
   let prevAvgWeight: number | undefined;
   const weeklyRows: Cell[][] = [...weeks.entries()].map(([start, ds]) => {
-    const ate = ds.filter(logged);
+    const ate = ds.filter(d => logged(d) && !partial(d, "kcal"));
     const mean = (f: (d: Day) => number, xs: Day[]) =>
       xs.length ? xs.reduce((s, d) => s + f(d), 0) / xs.length : undefined;
     const weighed = ds.filter((d) => d.weightLb !== undefined);
@@ -175,10 +184,10 @@ export function buildAnalysisFiles(
       start,
       ate.length,
       round(mean((d) => d.kcal, ate), Math.round),
-      round(mean((d) => d.proteinG, ate), r1),
-      round(mean((d) => d.carbG, ate), r1),
-      round(mean((d) => d.fatG, ate), r1),
-      round(mean((d) => d.fiberG, ate), r1),
+      round(mean((d) => d.proteinG, ate.filter(d => !partial(d, "proteinG"))), r1),
+      round(mean((d) => d.carbG, ate.filter(d => !partial(d, "carbG"))), r1),
+      round(mean((d) => d.fatG, ate.filter(d => !partial(d, "fatG"))), r1),
+      round(mean((d) => d.fiberG, ate.filter(d => !partial(d, "fiberG"))), r1),
       round(targetKcal, Math.round),
       weighed.length,
       round(avgWeight, r1),
@@ -187,20 +196,26 @@ export function buildAnalysisFiles(
   });
 
   // ---- Food log -----------------------------------------------------------
-  type Entry = { date: string; slot: string; time: string; items: MealLogItem[] };
+  type Entry = { date: string; slot: string; time: string; items: MealLogItem[]; estimate?: QuickEstimate };
   const entries: Entry[] = [
     ...t.mealLogs.map((m) => ({
       date: m.date,
       slot: `meal ${m.index + 1}`,
       time:
         scheduleByDow.get(parseYmd(m.date).getDay() as ScheduleDay["weekday"])?.mealTimes[m.index] ?? "",
-      items: m.items,
+      items: m.items, estimate: m.estimate,
     })),
-    ...t.snacks.map((s) => ({ date: s.date, slot: "snack", time: s.time, items: s.items })),
+    ...t.snacks.map((s) => ({ date: s.date, slot: "snack", time: s.time, items: s.items, estimate: s.estimate })),
   ].sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.slot.localeCompare(b.slot));
 
   const foodRows: Cell[][] = [];
   for (const e of entries) {
+    if (e.estimate) {
+      const q = e.estimate;
+      const label = q.kcal === undefined ? "Calories pending" : "Estimated";
+      foodRows.push([e.date, e.slot, e.time, label + (q.description ? " · " + q.description : ""),
+        undefined, undefined, q.kcal, q.proteinG, q.carbG, q.fatG, undefined]);
+    }
     for (const it of e.items) {
       const f = foodsById.get(it.foodId);
       const per = (v: number | undefined) => (f ? r1(((v ?? 0) * it.grams) / 100) : undefined);
@@ -297,6 +312,9 @@ export function buildAnalysisFiles(
   lines.push("");
 
   lines.push("## Weekly summary", "", "Averages are over days with any food logged.", "");
+  if (hasEstimates) lines.push(
+    "Includes estimates. Days with pending calories are excluded from days_logged and intake averages. " +
+    "Daily partial totals include known amounts only. Each nutrient average omits days partial for that nutrient.", "");
   lines.push(
     fence(
       csv(
@@ -340,6 +358,7 @@ export function buildAnalysisFiles(
           "target_fat_g",
           "weight_lb",
           "weight_7d_avg",
+          ...(hasEstimates ? ["estimates", "partial_totals"] : []),
         ],
         dailyRows
       )

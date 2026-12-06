@@ -87,3 +87,37 @@ describe("planRemaining", () => {
     expect(plan.over).toEqual({ proteinG: 20, fatG: 0, carbG: 0 });
   });
 });
+
+it("a pending note preserves the live dinner share after a large breakfast", () => {
+  const opts = { ...base, slots: slots.slice(0, 3), postWorkoutCarbBias: 0,
+    daily: { kcal: 1740, proteinG: 150, fatG: 60, carbG: 150 } };
+  const breakfast = { index: 0, macros: { kcal: 1100, proteinG: 110, fatG: 20, carbG: 120 } };
+  const lunch = { index: 1, macros: { kcal: 0, proteinG: 0, fatG: 0, carbG: 0,
+    estimate: { description: "Torta" } } };
+  const before = planRemaining({ ...opts, loggedMeals: [breakfast] });
+  const after = planRemaining({ ...opts, loggedMeals: [breakfast, lunch] });
+  expect(after.mealTargets[1]).toBeNull();
+  expect(after.mealTargets[2]).toEqual(before.mealTargets[2]);
+});
+
+it("deducts independent calories and explicit zero, reserving only missing macros", () => {
+  const macros = { kcal: 935, proteinG: 40, fatG: 0, carbG: 0,
+    estimate: { kcal: 935, proteinG: 40, fatG: 0 } };
+  const plan = planRemaining({ ...base, loggedMeals: [{ index: 2, macros }] });
+  const usual = distributeMeals(daily, slots);
+  const sum = (k: keyof typeof daily) => plan.mealTargets.reduce((s, m) => s + (m?.[k] ?? 0), 0);
+  expect(sum("kcal")).toBe(daily.kcal - 935);
+  expect(sum("proteinG")).toBe(140);
+  expect(sum("fatG")).toBe(72);
+  expect(sum("carbG")).toBe(258 - usual[2].carbG);
+  expect(planRemaining({ ...base, openIndex: 2, loggedMeals: [{ index: 2, macros }] })
+    .mealTargets).toEqual(usual);
+});
+
+it("reserves at least the known foods and never reports a guessed overage", () => {
+  const macros = { kcal: 600, proteinG: 90, fatG: 0, carbG: 0, estimate: { kcal: 240 } };
+  const plan = planRemaining({ ...base, loggedMeals: [{ index: 0, macros }],
+    snacks: [{ kcal: 100, proteinG: 0, fatG: 0, carbG: 0, estimate: { kcal: 100 } }] });
+  expect(plan.mealTargets[1]!.proteinG).toBe(30);
+  expect(plan.over.proteinG).toBe(0);
+});

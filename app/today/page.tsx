@@ -1,5 +1,7 @@
 "use client";
 
+import { NutritionLine } from "@/components/NutritionLine";
+import { hasEntry, pending } from "@/lib/nutrition/estimate";
 import { dayCompletion } from "@/lib/plan/completion";
 import { setDayComplete } from "@/lib/db/repos";
 
@@ -56,17 +58,6 @@ function overageNote(over: MacroOverage, emptyMeals: number): string | null {
   return `${head} — remaining meals get ${zeros}`;
 }
 
-function MacroLine({ m }: { m: Macros }) {
-  return (
-    <div className="mt-2 flex gap-3 text-xs text-fg-2 tabular-nums">
-      <span className="font-medium text-fg-1">{Math.round(m.kcal)}</span>
-      <span>{Math.round(m.proteinG)}P</span>
-      <span>{Math.round(m.fatG)}F</span>
-      <span>{Math.round(m.carbG)}C</span>
-    </div>
-  );
-}
-
 function formatDate(s: string): string {
   const today = todayStr();
   if (s === today) return "Today";
@@ -117,9 +108,9 @@ function TodayView() {
         time: s.time,
         postWorkout: s.postWorkout,
         target: plan.mealTargets[i],
-        logged: plan.logs.find((l) => l.index === s.index && l.items.length > 0),
+        logged: plan.logs.find((l) => l.index === s.index && hasEntry(l)),
       }));
-      const status = dayCompletion(date, plan.day, plan.logs, plan.profile);
+      const status = dayCompletion(date, plan.day, plan.logs, plan.profile, plan.snacks);
       setAutomatic(status.automatic);
       setComplete(status.complete ? date : null);
       setMeals(cards);
@@ -153,7 +144,7 @@ function TodayView() {
     ? { kcal: targets.kcal, proteinG: targets.proteinG, fatG: targets.fatG, carbG: targets.carbG }
     : { kcal: 0, proteinG: 0, fatG: 0, carbG: 0 };
 
-  const eaten: (Macros & { fiberG?: number })[] = [
+  const eaten = [
     ...meals.flatMap((m) => (m.logged ? [m.logged] : [])),
     ...snacks,
   ];
@@ -167,6 +158,8 @@ function TodayView() {
     }),
     { kcal: 0, proteinG: 0, fatG: 0, carbG: 0, fiberG: 0 }
   );
+  const estimates = eaten.flatMap(e => e.estimate ? [e.estimate] : []);
+  const caloriesPending = eaten.some(pending);
   const loggedCount = meals.filter((m) => m.logged).length;
   const overNote = overageNote(over, meals.length - loggedCount);
 
@@ -181,8 +174,8 @@ function TodayView() {
   );
 
   function go(d: string) {
-    if (d === todayStr()) router.replace("/today");
-    else router.replace(`/today?d=${d}`);
+    if (d === todayStr()) router.replace("/today/");
+    else router.replace(`/today/?d=${d}`);
   }
 
   function onSwipeEnd(_: unknown, info: PanInfo) {
@@ -263,7 +256,7 @@ function TodayView() {
                       {loggedCount} / {meals.length} logged
                     </span>
                   </div>
-                  {date <= todayStr() && (eaten.length > 0 || complete === date) && (
+                  {!caloriesPending && date <= todayStr() && (eaten.length > 0 || complete === date) && (
                     <label className="mb-3 flex items-center gap-2 text-sm">
                       <input type="checkbox" checked={complete === date} onChange={async e => {
                         const checked = e.target.checked;
@@ -277,7 +270,14 @@ function TodayView() {
                       Day complete · {automatic && complete === date ? "all meals logged" : "include in weekly average"}
                     </label>
                   )}
-                  <MacroRow target={totalTarget} current={totalActual} fiberG={totalActual.fiberG} />
+                  {estimates.length > 0 && (
+                    <p className="mb-3 text-xs text-fg-2">
+                      {caloriesPending ? "Calories pending · excluded from weekly average." : "Includes estimated calories."}
+                      {" "}Partial totals show only known amounts.
+                      {loggedCount < meals.length && " Remaining targets are approximate. Missing meal macros keep their usual share. Only known snack amounts are deducted."}
+                    </p>
+                  )}
+                  <MacroRow estimates={estimates} target={totalTarget} current={totalActual} fiberG={totalActual.fiberG} />
                   {overNote && (
                     <p
                       data-overage
@@ -295,7 +295,7 @@ function TodayView() {
                       return (
                         <Link
                           key={`s${sn.id}`}
-                          href={`/meals?d=${date}&snack=${sn.id}`}
+                          href={`/meals/?d=${date}&snack=${sn.id}`}
                           data-snack-card
                           className="card block transition-transform active:scale-[0.99]"
                         >
@@ -303,7 +303,7 @@ function TodayView() {
                             <span className="font-semibold">Snack</span>
                             <span className="text-sm text-fg-3 tabular-nums">{sn.time}</span>
                           </div>
-                          <MacroLine m={sn} />
+                          <NutritionLine m={sn} />
                         </Link>
                       );
                     }
@@ -311,7 +311,7 @@ function TodayView() {
                     return (
                       <Link
                         key={`m${m.index}`}
-                        href={`/meals?d=${date}&i=${m.index}`}
+                        href={`/meals/?d=${date}&i=${m.index}`}
                         data-meal-card={m.index}
                         className="card block transition-transform active:scale-[0.99]"
                       >
@@ -334,9 +334,9 @@ function TodayView() {
                           </div>
                         </div>
                         {m.logged ? (
-                          <MacroLine m={m.logged} />
+                          <NutritionLine m={m.logged} />
                         ) : (
-                          m.target && <MacroLine m={m.target} />
+                          m.target && <NutritionLine m={m.target} approximate={estimates.length > 0} />
                         )}
                       </Link>
                     );
@@ -344,7 +344,7 @@ function TodayView() {
                 </div>
 
                 <Link
-                  href={`/meals?d=${date}&snack=new`}
+                  href={`/meals/?d=${date}&snack=new`}
                   className="mt-3 flex w-full items-center justify-center gap-1 rounded-xl bg-brand-50 py-3 text-sm font-semibold text-brand-700 transition-transform active:scale-[0.99] active:bg-brand-100 dark:bg-brand-900/30 dark:text-brand-300 dark:active:bg-brand-900/50"
                 >
                   <Plus className="h-4 w-4" strokeWidth={2.4} /> Snack

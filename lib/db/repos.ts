@@ -1,3 +1,4 @@
+import { hasEntry } from "@/lib/nutrition/estimate";
 import { db, type Combo, type Food, type MealLog, type NotifPrefs, type Profile, type ScheduleDay, type Snack, type Targets, type WeightEntry } from "./schema";
 import { dayCompletion } from "@/lib/plan/completion";
 import seedFoods from "./seed-foods.json";
@@ -282,7 +283,7 @@ export async function logMeal(entry: Omit<MealLog, "id" | "loggedAt">): Promise<
     .first();
   const loggedAt = Date.now();
   if (existing?.id != null) {
-    await db.mealLogs.update(existing.id, { ...entry, loggedAt });
+    await db.mealLogs.update(existing.id, { ...entry, estimate: entry.estimate, loggedAt });
     return existing.id;
   }
   const day = (await getSchedule())[parseYmd(entry.date).getDay()];
@@ -293,7 +294,7 @@ export async function logMeal(entry: Omit<MealLog, "id" | "loggedAt">): Promise<
 
 export async function previousMeal(date: string, index: number) {
   return db.mealLogs.where("date").below(date).reverse()
-    .filter(l => l.index === index && l.items.length > 0).first();
+    .filter(l => l.index === index && !l.estimate && l.items.length > 0).first();
 }
 
 export async function intakeContext(date: string) {
@@ -313,14 +314,17 @@ export async function intakeContext(date: string) {
   const dates = Array.from({ length: 7 }, (_, i) => shiftDate(date, -i));
   const totals = await Promise.all(dates.map(async d => {
     const [meals, snacks] = await Promise.all([getMealLogsForDate(d), getSnacksForDate(d)]);
-    if (!dayCompletion(d, schedule[parseYmd(d).getDay()], meals, profile).complete) return null;
-    const entries = [...meals, ...snacks].filter(e => e.items.length);
-    return entries.length ? entries.reduce((sum, e) => sum + e.kcal, 0) : null;
+    if (!dayCompletion(d, schedule[parseYmd(d).getDay()], meals, profile, snacks).complete) return null;
+    const entries = [...meals, ...snacks].filter(hasEntry);
+    return entries.length ? {
+      kcal: entries.reduce((sum, e) => sum + e.kcal, 0),
+      estimated: entries.some(e => e.estimate),
+    } : null;
   }));
-  const logged = totals.filter((n): n is number => n !== null);
+  const logged = totals.filter(n => n !== null);
   return {
-    days, count: logged.length,
-    average: logged.length ? Math.round(logged.reduce((a, b) => a + b, 0) / logged.length) : null,
+    days, count: logged.length, estimatedDays: logged.filter(d => d.estimated).length,
+    average: logged.length ? Math.round(logged.reduce((a, b) => a + b.kcal, 0) / logged.length) : null,
   };
 }
 

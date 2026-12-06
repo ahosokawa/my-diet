@@ -3,6 +3,9 @@
 import { Suspense, useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Header } from "@/components/Header";
+import { QuickEstimateSheet } from "@/components/QuickEstimateSheet";
+import { NutritionLine } from "@/components/NutritionLine";
+import { addEstimate, macroKeys, missing, type QuickEstimate } from "@/lib/nutrition/estimate";
 import { MacroRow } from "@/components/MacroBar";
 import { GramsStepper } from "@/components/GramsStepper";
 import { Sheet } from "@/components/ui/Sheet";
@@ -36,7 +39,7 @@ type Selection = { food: Food; grams: number; locked: boolean };
 // Autosave snapshots carry their own date/index: navigating between meals
 // re-uses the same component instance, so a pending write must target the
 // meal it was made on, not whichever meal is current when it lands.
-type Totals = { kcal: number; proteinG: number; fatG: number; carbG: number; fiberG: number };
+type Totals = { estimate?: QuickEstimate; kcal: number; proteinG: number; fatG: number; carbG: number; fiberG: number };
 
 // Snack snapshots carry `draft` instead of an id until the first save creates
 // the row; later snapshots for the same draft resolve to that id.
@@ -66,6 +69,11 @@ function MealDetail() {
   const snackId = isSnack && snackParam !== "new" ? Number(snackParam) : null;
   const pageKey = isSnack ? `${date}:snack:${snackParam}` : `${date}:${mealIndex}`;
 
+  const [estimate, setEstimate] = useState<QuickEstimate>();
+  const [showEstimate, setShowEstimate] = useState(false);
+  const [approximate, setApproximate] = useState(false);
+  const returnAfterSave = useRef(false);
+  const partialMacros = macroKeys.some(k => missing(estimate, k));
   const [allFoods, setAllFoods] = useState<Food[]>([]);
   const [combos, setCombos] = useState<Combo[]>([]);
   const [target, setTarget] = useState<{ kcal: number; proteinG: number; fatG: number; carbG: number } | null>(null);
@@ -130,6 +138,8 @@ function MealDetail() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setShowEstimate(false);
+    returnAfterSave.current = false;
     setUndo(undefined);
     setSyncState(null);
     // A pending write may still target the previous meal — land it first.
@@ -145,6 +155,7 @@ function MealDetail() {
         if (cancelled) return;
         setAllFoods(foods);
         setTarget(null);
+        setEstimate(snack?.estimate);
         snackDraft.current = `${pageKey}:${Date.now()}`;
         setSnackMissing(snackId != null && !snack);
         if (snack) {
@@ -190,6 +201,9 @@ function MealDetail() {
       setTarget(plan.mealTargets[plan.slots.findIndex(s => s.index === mealIndex)] ?? null);
 
       const log = plan.logs.find((l) => l.index === mealIndex);
+      setEstimate(log?.estimate);
+      setApproximate(plan.logs.some(l => l.index !== mealIndex && l.estimate) ||
+        plan.snacks.some(s => s.estimate));
       mealTime.current = log?.time ?? plan.day.mealTimes[mealIndex];
       if (log && log.items.length > 0) {
         const logged = await getFoodsByIds(log.items.map((it) => it.foodId));
@@ -249,7 +263,7 @@ function MealDetail() {
 
   const balance = useCallback(
     (sel: Selection[]): Selection[] => {
-      if (!target || sel.length === 0) return sel;
+      if (!target || partialMacros || sel.length === 0) return sel;
       const unlocked = sel.filter((s) => !s.locked);
       if (unlocked.length === 0) return sel;
       const foods: FoodMacros[] = sel.map((s) => ({
@@ -259,12 +273,16 @@ function MealDetail() {
       }));
       const result = solvePortions(
         foods,
-        { proteinG: target.proteinG, fatG: target.fatG, carbG: target.carbG },
+        {
+          proteinG: Math.max(0, target.proteinG - (estimate?.proteinG ?? 0)),
+          fatG: Math.max(0, target.fatG - (estimate?.fatG ?? 0)),
+          carbG: Math.max(0, target.carbG - (estimate?.carbG ?? 0)),
+        },
         { locked: sel.map((s) => ({ grams: s.grams, locked: s.locked })) }
       );
       return sel.map((s, i) => ({ ...s, grams: result.grams[i] }));
     },
-    [target]
+    [target, partialMacros, estimate]
   );
 
   const togglePickFood = useCallback(
@@ -399,7 +417,7 @@ function MealDetail() {
     await reload();
   }
 
-  const actual = useMemo(() => {
+  const foodTotals = useMemo(() => {
     if (selected.length === 0) return { kcal: 0, proteinG: 0, fatG: 0, carbG: 0, fiberG: 0 };
     return macrosFor(
       selected.map((s) => ({
@@ -412,8 +430,15 @@ function MealDetail() {
     );
   }, [selected]);
 
-  // Live-sync: every change to the meal persists (debounced). A meal with
-  // foods is logged; removing the last food deletes the log row.
+  const actual = useMemo(() => ({ ...addEstimate(foodTotals, estimate), estimate }), [foodTotals, estimate]);
+  const backHref = date === todayStr() ? "/today/" : `/today/?d=${date}`;
+  const handleDone = useCallback(async () => {
+    if (!(await queue.flush())) return;
+    haptic("success");
+    router.push(backHref);
+  }, [queue, router, backHref]);
+
+  // Keep the row until both the foods and the estimate have been removed.
   useEffect(() => {
     if (loading || (isSnack ? snackMissing : !target)) return;
     if (hydratedFor.current !== pageKey) {
@@ -423,7 +448,7 @@ function MealDetail() {
     }
     if (isSnack) {
       const draft = snackDraft.current;
-      if (selected.length === 0) {
+      if (!selected.length && !estimate) {
         queue.push({ kind: "snackDelete", id: snackId, draft });
       } else {
         queue.push({
@@ -436,9 +461,7 @@ function MealDetail() {
           totals: actual,
         });
       }
-      return;
-    }
-    if (selected.length === 0) {
+    } else if (!selected.length && !estimate) {
       queue.push({ kind: "delete", date, index: mealIndex });
     } else {
       queue.push({
@@ -454,20 +477,16 @@ function MealDetail() {
         totals: actual,
       });
     }
-  }, [selected, loading, target, date, mealIndex, actual, queue, isSnack, snackMissing, pageKey, snackId, snackTime]);
-
-  async function handleDone() {
-    if (!(await queue.flush())) return;
-    haptic("success");
-    router.push(backHref);
-  }
+    if (returnAfterSave.current) {
+      returnAfterSave.current = false;
+      void handleDone();
+    }
+  }, [selected, estimate, handleDone, loading, target, date, mealIndex, actual, queue, isSnack, snackMissing, pageKey, snackId, snackTime]);
 
   function clearMeal() {
     setSelected([]);
     haptic("medium");
   }
-
-  const backHref = date === todayStr() ? "/today" : `/today?d=${date}`;
 
   const title = isSnack ? "Snack" : `Meal ${mealIndex + 1}`;
 
@@ -535,32 +554,36 @@ function MealDetail() {
                   }}
                 />
               </div>
-              <div
-                data-snack-totals
-                className="flex items-baseline justify-between border-t border-hairline pt-3"
-              >
+              <div data-snack-totals className="border-t border-hairline pt-3">
                 <span className="text-sm font-medium text-fg-2">Total</span>
-                <span className="flex gap-3 text-sm tabular-nums text-fg-2">
-                  <span className="font-semibold text-fg-1">{actual.kcal} kcal</span>
-                  <span>{Math.round(actual.proteinG)}P</span>
-                  <span>{Math.round(actual.fatG)}F</span>
-                  <span>{Math.round(actual.carbG)}C</span>
-                </span>
+                <NutritionLine m={actual} />
               </div>
-              <p className="text-xs text-fg-3">
-                Comes off today's remaining targets — empty meals rebalance around it.
-              </p>
+              <p className="text-xs text-fg-2">Known snack amounts come off the remaining targets.</p>
             </div>
           ) : (
             target && (
               <div className="card mb-4">
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-fg-3">Target</h3>
-                <MacroRow target={target} current={actual} />
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-fg-3">{approximate ? "Approximate target" : "Target"}</h3>
+                <MacroRow target={target} current={actual} estimates={estimate ? [estimate] : []} />
+                {(approximate || estimate) && <p className="mt-2 text-xs text-fg-2">
+                  {partialMacros ? "Fill in all three estimated macros to balance other foods." :
+                    "Balance uses macro targets. Calories can differ."}
+                </p>}
               </div>
             )
           )}
 
-          {!isSnack && !selected.length && previous && (
+          <button className="card mb-3 block w-full text-left" onClick={() => setShowEstimate(true)}>
+            <span className="flex items-center gap-2 text-sm font-semibold text-brand-700 dark:text-brand-300">
+              {estimate ? <Pencil className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+              {estimate ? "Edit estimate" : "Quick estimate"}
+            </span>
+            {estimate ? <NutritionLine m={{
+              kcal: 0, proteinG: 0, fatG: 0, carbG: 0, ...estimate, estimate,
+            }} /> : <span className="mt-1 block text-xs text-fg-2">Log calories or leave a note for later.</span>}
+          </button>
+
+          {!isSnack && !estimate && !selected.length && previous && (
             <button className="btn-secondary mb-3 w-full" onClick={() => loadCombo(previous)}>
               Repeat last meal · {previous.date}
             </button>
@@ -576,8 +599,9 @@ function MealDetail() {
                   {!isSnack && (
                     <>
                       <button
-                        className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-3 py-1.5 text-sm font-semibold text-brand-700 active:bg-brand-100 dark:bg-brand-900/30 dark:text-brand-300"
+                        className="inline-flex items-center gap-1 rounded-full disabled:opacity-40 bg-brand-50 px-3 py-1.5 text-sm font-semibold text-brand-700 active:bg-brand-100 dark:bg-brand-900/30 dark:text-brand-300"
                         aria-label="Balance to target"
+                        disabled={partialMacros}
                         onClick={autoBalance}
                       >
                         <Sparkles className="h-4 w-4" /> Balance
@@ -653,13 +677,6 @@ function MealDetail() {
             </div>
           )}
 
-          {selected.length === 0 && (
-            <div className="card mb-4 text-center text-sm text-fg-3">
-              {isSnack
-                ? "Add the foods you ate."
-                : "Add a food or load a combo to start building this meal."}
-            </div>
-          )}
         </div>
       </main>
 
@@ -705,6 +722,15 @@ function MealDetail() {
           {(syncState === "dirty" || syncState === "saving") && "Saving…"}
         </div>
       </div>
+
+      {showEstimate && (
+        <QuickEstimateSheet initial={estimate} onClose={() => setShowEstimate(false)}
+          onSave={value => {
+            returnAfterSave.current = true;
+            setEstimate(value);
+            setShowEstimate(false);
+          }} />
+      )}
 
       <Sheet
         open={showPicker}
@@ -864,7 +890,7 @@ function MealDetail() {
           setShowSaveCombo(false);
           setComboName("");
         }}
-        title="Save as combo"
+        title={estimate ? "Save foods only as combo" : "Save as combo"}
         detent="medium"
         footer={
           <div className="flex gap-2">
