@@ -8,7 +8,7 @@ An iOS-friendly PWA for tracking calories and macros. Local-first: all food and 
 - **Calorie review** — pick from three presets (slightly under / recommended / slightly over) or enter a custom calorie target during onboarding.
 - **Weekly schedule** — per-day meal times and workout window, with flexible copy-to-days. Workout days get an automatic post-workout recovery meal.
 - **Today view** — daily totals + per-meal cards. Navigate past and future days with prev/next arrows.
-- **Meal detail** — pick foods, lock specific portions, preview and apply balanced portions for the rest via least-squares solver to hit the meal's macro target. Create custom foods inline from the picker: enter serving size + per-serving macros, the app normalizes to per-100 behind the scenes.
+- **Meal detail** — Tap Balance to adjust unlocked portions immediately toward the meal’s macro target. Undo balance restores the previous portions. Create custom foods inline from the picker: enter serving size + per-serving macros, the app normalizes to per-100 behind the scenes.
 - **Food library** — 276 built-in foods plus custom foods you create. Favorites pin to the top of the picker.
 - **Combos** — save a set of foods (with locks) and reload them into any meal. Saved portions are preserved on load.
 - **Weight log** — daily weight entry with a simple line chart.

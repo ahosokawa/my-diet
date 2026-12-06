@@ -119,7 +119,6 @@ function MealDetail() {
   const hydratedFor = useRef<string | null>(null);
   const mealTime = useRef<string | undefined>(undefined);
   const [previous, setPrevious] = useState<Awaited<ReturnType<typeof previousMeal>>>();
-  const [preview, setPreview] = useState<Selection[] | null>(null);
   const [undo, setUndo] = useState<{ before: Selection[]; after: Selection[] }>();
 
   async function reload() {
@@ -131,7 +130,6 @@ function MealDetail() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    setPreview(null);
     setUndo(undefined);
     setSyncState(null);
     // A pending write may still target the previous meal — land it first.
@@ -354,7 +352,10 @@ function MealDetail() {
   }
 
   function autoBalance() {
-    setPreview(balance(selected));
+    const after = balance(selected);
+    if (after.every((s, i) => s.grams === selected[i].grams)) return;
+    setUndo({ before: selected, after });
+    setSelected(after);
     haptic("medium");
   }
 
@@ -705,18 +706,6 @@ function MealDetail() {
         </div>
       </div>
 
-      <Sheet open={!!preview} onClose={() => setPreview(null)} title="Balance to target"
-        footer={<button className="btn-primary w-full" onClick={() => {
-          if (!preview) return;
-          setUndo({ before: selected, after: preview });
-          setSelected(preview);
-          setPreview(null);
-        }}>Apply portions</button>}>
-        <p className="text-sm text-fg-2">Locked portions stay fixed. Unlock a food to include it.</p>
-        {preview?.map((s, i) => (
-          <p key={s.food.id} className="py-2">{s.food.name} · {selected[i]?.grams} g → {s.grams} g</p>
-        ))}
-      </Sheet>
       <Sheet
         open={showPicker}
         onClose={() => {

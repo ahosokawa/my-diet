@@ -302,7 +302,6 @@ test.describe("Meal logging", () => {
     await addFoodFromPicker(page, "avocado", /^Avocado/);
 
     await page.getByRole("button", { name: "Balance to target" }).click();
-    await page.getByRole("button", { name: "Apply portions" }).click();
     // "saved" implies the final balance render has committed — the
     // macro attributes below are read one-shot, without retry.
     await waitSaved(page);
@@ -347,10 +346,13 @@ test.describe("Meal logging", () => {
 
     const meal = (await readTable(page, "mealLogs")).find(l => l.date === TODAY && l.index === 0);
     expect(meal?.items.slice(1).every(it => it.grams === 100)).toBe(true);
+    await page.getByRole("button", { name: "Balance to target" }).click();
+    await expect(chickenGrams).toHaveValue("150");
+    await expect(page.getByRole("dialog")).not.toBeVisible();
+
     // Unlock and Balance: the solver is free to move chicken again.
     await chickenRow.getByRole("button", { name: "Locked" }).click();
     await page.getByRole("button", { name: "Balance to target" }).click();
-    await page.getByRole("button", { name: "Apply portions" }).click();
     await expect(chickenGrams).not.toHaveValue("150");
     await page.getByRole("button", { name: "Undo balance" }).click();
     await expect(chickenGrams).toHaveValue("150");
