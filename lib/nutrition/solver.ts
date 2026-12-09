@@ -68,6 +68,9 @@ export function solvePortions(
       lockedP += P[i] * x[i];
       lockedF += F[i] * x[i];
       lockedC += C[i] * x[i];
+    } else if (P[i] === 0 && F[i] === 0 && C[i] === 0) {
+      // Changing this portion cannot bring the meal closer to its target.
+      x[i] = locks[i].grams;
     } else {
       unlockedIdx.push(i);
     }
@@ -115,12 +118,12 @@ export function solvePortions(
     }
   }
 
-  const rounded = x.map((g, i) => (locks[i].locked ? g : Math.round(g)));
-  const proteinG = sumProd(P, rounded);
-  const fatG = sumProd(F, rounded);
-  const carbG = sumProd(C, rounded);
+  for (const i of unlockedIdx) x[i] = Math.round(x[i]);
+  const proteinG = sumProd(P, x);
+  const fatG = sumProd(F, x);
+  const carbG = sumProd(C, x);
   return {
-    grams: rounded,
+    grams: x,
     achieved: {
       proteinG: round1(proteinG),
       fatG: round1(fatG),

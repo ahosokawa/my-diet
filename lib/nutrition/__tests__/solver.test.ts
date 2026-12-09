@@ -30,6 +30,18 @@ describe("solvePortions", () => {
     expect(result.grams).toEqual([]);
   });
 
+  it("keeps a macro-free portion while balancing the other foods", () => {
+    const result = solvePortions(
+      [
+        { proteinPer100: 0, fatPer100: 0, carbPer100: 0 },
+        { proteinPer100: 30, fatPer100: 0, carbPer100: 0 },
+      ],
+      { proteinG: 60, fatG: 0, carbG: 0 },
+      { locked: [{ grams: 125.5, locked: false }, { grams: 100, locked: false }] }
+    );
+    expect(result.grams).toEqual([125.5, 200]);
+  });
+
   it("respects locked foods", () => {
     const foods = [
       { proteinPer100: 2.8, fatPer100: 0.4, carbPer100: 6.6 }, // cabbage

@@ -132,6 +132,7 @@ test.describe("Meal logging", () => {
     await expect(picker).not.toBeVisible();
 
     await expect(page.getByText(/homemade shake/)).toBeVisible();
+    await expect(page.locator('[data-food-name="homemade shake"]').getByLabel("Grams")).not.toHaveValue("100");
     await waitSaved(page);
     await page.getByRole("button", { name: "Done" }).click();
 
@@ -293,7 +294,7 @@ test.describe("Meal logging", () => {
     expect(foods.every((f) => f.archived === 1)).toBe(true);
   });
 
-  test("explicit balance lands unlocked portions within ~5g of target", async ({ page }) => {
+  test("adding foods automatically balances unlocked portions within 5g of target", async ({ page }) => {
     await page.getByRole("link", { name: /Meal 1/ }).click();
 
     // Pick three foods that span the three macros.
@@ -301,9 +302,6 @@ test.describe("Meal logging", () => {
     await addFoodFromPicker(page, "white rice", /^White rice \(cooked\)/);
     await addFoodFromPicker(page, "avocado", /^Avocado/);
 
-    await page.getByRole("button", { name: "Balance to target" }).click();
-    // "saved" implies the final balance render has committed — the
-    // macro attributes below are read one-shot, without retry.
     await waitSaved(page);
 
     const targetCard = page.locator("[data-macro-row]");
@@ -316,20 +314,24 @@ test.describe("Meal logging", () => {
     }
   });
 
-  test("editing grams auto-locks the food and preserves other portions", async ({ page }) => {
+  test("editing grams locks that portion and rebalances the other foods", async ({ page }) => {
     await page.getByRole("link", { name: /Meal 1/ }).click();
 
     await addFoodFromPicker(page, "chicken breast cooked", /^Chicken breast \(cooked\)/);
-    await addFoodFromPicker(page, "white rice", /^White rice \(cooked\)/);
-
     const chickenRow = page.locator('[data-food-row][data-food-name="Chicken breast (cooked)"]');
+    const chickenGrams = chickenRow.getByLabel("Grams");
+    const chickenAlone = await chickenGrams.inputValue();
+
+    await addFoodFromPicker(page, "white rice", /^White rice \(cooked\)/);
+    await expect(chickenGrams).not.toHaveValue(chickenAlone);
+    const riceGrams = page.locator('[data-food-name="White rice (cooked)"]').getByLabel("Grams");
+    const originalRice = await riceGrams.inputValue();
 
     // Set chicken to 150g (press Enter to commit without a separate blur step).
-    const chickenGrams = chickenRow.getByLabel("Grams");
     await chickenGrams.fill("150");
     await chickenGrams.press("Enter");
 
-    // Editing locks this portion and leaves the others unchanged.
+    await expect(riceGrams).not.toHaveValue(originalRice);
     await expect(chickenRow.getByRole("button", { name: "Locked" })).toBeVisible();
     await expect(chickenGrams).toHaveValue("150");
 
@@ -344,18 +346,13 @@ test.describe("Meal logging", () => {
       .toBe(1);
     await expect(chickenGrams).toHaveValue("150");
 
-    const meal = (await readTable(page, "mealLogs")).find(l => l.date === TODAY && l.index === 0);
-    expect(meal?.items.slice(1).every(it => it.grams === 100)).toBe(true);
-    await page.getByRole("button", { name: "Balance to target" }).click();
-    await expect(chickenGrams).toHaveValue("150");
-    await expect(page.getByRole("dialog")).not.toBeVisible();
-
-    // Unlock and Balance: the solver is free to move chicken again.
     await chickenRow.getByRole("button", { name: "Locked" }).click();
-    await page.getByRole("button", { name: "Balance to target" }).click();
     await expect(chickenGrams).not.toHaveValue("150");
-    await page.getByRole("button", { name: "Undo balance" }).click();
-    await expect(chickenGrams).toHaveValue("150");
+    await expect(riceGrams).toHaveValue(originalRice);
+    await expect(page.getByRole("button", { name: "Undo balance" })).toHaveCount(0);
+
+    await page.locator('[data-food-name="White rice (cooked)"]').getByRole("button", { name: "Remove" }).click();
+    await expect(chickenGrams).toHaveValue(chickenAlone);
   });
 
   test("re-opening a logged meal restores it and live-syncs changes", async ({ page }) => {

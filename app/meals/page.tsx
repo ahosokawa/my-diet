@@ -30,7 +30,7 @@ import {
 } from "@/lib/db/repos";
 import type { Combo, Food, MealLogItem } from "@/lib/db/schema";
 import { getDayPlan } from "@/lib/plan/day-plan";
-import { solvePortions, macrosFor, type FoodMacros } from "@/lib/nutrition/solver";
+import { solvePortions, macrosFor } from "@/lib/nutrition/solver";
 import { minutesToHhmm, todayStr } from "@/lib/date";
 import { rankFoods } from "@/lib/ui/food-search";
 
@@ -127,7 +127,6 @@ function MealDetail() {
   const hydratedFor = useRef<string | null>(null);
   const mealTime = useRef<string | undefined>(undefined);
   const [previous, setPrevious] = useState<Awaited<ReturnType<typeof previousMeal>>>();
-  const [undo, setUndo] = useState<{ before: Selection[]; after: Selection[] }>();
 
   async function reload() {
     const [foods, cs] = await Promise.all([listFoods(), listCombos()]);
@@ -140,7 +139,6 @@ function MealDetail() {
     setLoading(true);
     setShowEstimate(false);
     returnAfterSave.current = false;
-    setUndo(undefined);
     setSyncState(null);
     // A pending write may still target the previous meal — land it first.
     void queue.flush();
@@ -261,71 +259,54 @@ function MealDetail() {
     [selected]
   );
 
-  const balance = useCallback(
-    (sel: Selection[]): Selection[] => {
-      if (!target || partialMacros || sel.length === 0) return sel;
-      const unlocked = sel.filter((s) => !s.locked);
-      if (unlocked.length === 0) return sel;
-      const foods: FoodMacros[] = sel.map((s) => ({
-        proteinPer100: s.food.proteinPer100,
-        fatPer100: s.food.fatPer100,
-        carbPer100: s.food.carbPer100,
-      }));
-      const result = solvePortions(
-        foods,
-        {
-          proteinG: Math.max(0, target.proteinG - (estimate?.proteinG ?? 0)),
-          fatG: Math.max(0, target.fatG - (estimate?.fatG ?? 0)),
-          carbG: Math.max(0, target.carbG - (estimate?.carbG ?? 0)),
-        },
-        { locked: sel.map((s) => ({ grams: s.grams, locked: s.locked })) }
-      );
-      return sel.map((s, i) => ({ ...s, grams: result.grams[i] }));
-    },
-    [target, partialMacros, estimate]
-  );
-
-  const togglePickFood = useCallback(
-    (food: Food) => {
-      setSelected((prev) => {
-        const exists = prev.some((s) => s.food.id === food.id);
-        if (exists) return prev.filter((s) => s.food.id !== food.id);
-        return [...prev, { food, grams: 100, locked: false }];
-      });
-      haptic("light");
-    },
-    []
-  );
-
-  const removeFood = useCallback(
-    (foodId: number) => {
-      setSelected((prev) => prev.filter((s) => s.food.id !== foodId));
-      haptic("light");
-    },
-    []
-  );
-
-  const setGrams = useCallback(
-    (foodId: number, grams: number) => {
-      // GramsStepper commits on every blur, even unchanged — don't let a
-      // mere focus/blur lock the food or trigger a rebalance.
-      const cur = selected.find((s) => s.food.id === foodId);
-      if (!cur || cur.grams === grams) return;
-      setSelected((prev) =>
-        prev.map((s) =>
-          s.food.id === foodId ? { ...s, grams, locked: !isSnack } : s
-        )
-      );
-    },
-    [selected, isSnack]
-  );
-
-  const toggleLock = useCallback((foodId: number) => {
-    setSelected((prev) =>
-      prev.map((s) => (s.food.id === foodId ? { ...s, locked: !s.locked } : s))
+  function balance(sel: Selection[], mealEstimate: QuickEstimate | undefined) {
+    if (!target || macroKeys.some(k => missing(mealEstimate, k)) || sel.every(s => s.locked)) {
+      return sel;
+    }
+    const result = solvePortions(
+      sel.map(s => s.food),
+      {
+        proteinG: Math.max(0, target.proteinG - (mealEstimate?.proteinG ?? 0)),
+        fatG: Math.max(0, target.fatG - (mealEstimate?.fatG ?? 0)),
+        carbG: Math.max(0, target.carbG - (mealEstimate?.carbG ?? 0)),
+      },
+      { locked: sel.map(s => ({ grams: s.grams, locked: s.locked })) }
     );
+    return sel.map((s, i) => ({ ...s, grams: result.grams[i] }));
+  }
+
+  function editFoods(update: (prev: Selection[]) => Selection[]) {
+    setSelected(prev => {
+      const next = update(prev);
+      return next === prev ? prev : balance(next, estimate);
+    });
+  }
+
+  function togglePickFood(food: Food) {
+    editFoods(prev => prev.some(s => s.food.id === food.id)
+      ? prev.filter(s => s.food.id !== food.id)
+      : [...prev, { food, grams: 100, locked: false }]);
     haptic("light");
-  }, []);
+  }
+
+  function removeFood(foodId: number) {
+    editFoods(prev => prev.filter(s => s.food.id !== foodId));
+    haptic("light");
+  }
+
+  function setGrams(foodId: number, grams: number) {
+    editFoods(prev => {
+      // An unchanged stepper blur should neither lock nor rebalance a portion.
+      const current = prev.find(s => s.food.id === foodId);
+      if (!current || current.grams === grams) return prev;
+      return prev.map(s => s === current ? { ...s, grams, locked: !isSnack } : s);
+    });
+  }
+
+  function toggleLock(foodId: number) {
+    editFoods(prev => prev.map(s => s.food.id === foodId ? { ...s, locked: !s.locked } : s));
+    haptic("light");
+  }
 
   async function toggleFav(foodId: number) {
     await toggleFavoriteFood(foodId);
@@ -345,7 +326,7 @@ function MealDetail() {
   async function onFoodSaved(food: Food, previousId: number | null) {
     await reload();
     if (!editingFood) {
-      setSelected((prev) =>
+      editFoods((prev) =>
         prev.some((s) => s.food.id === food.id)
           ? prev
           : [...prev, { food, grams: 100, locked: false }]
@@ -355,7 +336,7 @@ function MealDetail() {
       // Fixing a food mid-meal should fix this meal too; other logged meals
       // keep the version they were logged with.
       const oldId = previousId ?? food.id;
-      setSelected((prev) =>
+      editFoods((prev) =>
         prev.some((s) => s.food.id === oldId)
           ? prev.map((s) => (s.food.id === oldId ? { ...s, food } : s))
           : prev
@@ -370,9 +351,8 @@ function MealDetail() {
   }
 
   function autoBalance() {
-    const after = balance(selected);
+    const after = balance(selected, estimate);
     if (after.every((s, i) => s.grams === selected[i].grams)) return;
-    setUndo({ before: selected, after });
     setSelected(after);
     haptic("medium");
   }
@@ -588,9 +568,6 @@ function MealDetail() {
               Repeat last meal · {previous.date}
             </button>
           )}
-          {undo?.after === selected && (
-            <button className="btn-secondary mb-3 w-full" onClick={() => setSelected(undo.before)}>Undo balance</button>
-          )}
           {selected.length > 0 && (
             <div className="card mb-4 space-y-4">
               <div className="flex items-center justify-between">
@@ -727,6 +704,9 @@ function MealDetail() {
         <QuickEstimateSheet initial={estimate} onClose={() => setShowEstimate(false)}
           onSave={value => {
             returnAfterSave.current = true;
+            if (!!value !== !!estimate || macroKeys.some(key => value?.[key] !== estimate?.[key])) {
+              setSelected(prev => balance(prev, value));
+            }
             setEstimate(value);
             setShowEstimate(false);
           }} />

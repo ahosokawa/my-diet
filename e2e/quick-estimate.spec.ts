@@ -84,9 +84,11 @@ test("balance keeps a complete estimate fixed and clearing foods keeps the estim
   await page.getByPlaceholder("Search foods…").fill("chicken breast cooked");
   await page.getByRole("button", { name: /^Chicken breast \(cooked\)/ }).first().click();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Balance to target" }).click();
+  await expect(page.getByRole("dialog", { name: "Add food" })).not.toBeVisible();
+  // The estimate supplies 45 g of the 60 g protein target.
+  await expect(page.locator('[data-macro="protein"]')).toHaveAttribute("data-current", "60");
   await expect(page.getByRole("button", { name: /Edit estimate/ })).toContainText("1200 kcal");
-  await page.getByRole("button", { name: "Clear" }).click();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
   await page.getByRole("button", { name: "Done" }).click();
   await expect(meal).toContainText("1200 kcal");
   await expect(meal).toContainText("45P");
